@@ -1,0 +1,70 @@
+﻿Accuracy by test set
+Test set,Conversations,Questions,Correct,Response ms (median / slowest 5%)
+Core (tuned),60,72,98.6%,6 / 10
+Hard cases,15,15,80.0%,6 / 8
+Held-out (never tuned on),13,14,64.3%,5 / 6
+"Public policy, as uploaded",11,12,33.3%,8 / 9
+"Public policy, normalised",11,12,83.3%,7 / 17
+
+Cost ladder (core set)
+Setup,Correct,Core receipt / conv,Full cost / conv,Variable index,Cache hits,Strong model,Median ms,Slowest 5% ms
+Basic RAG,90.3%,₹0.0558,₹2.1392,100,0.0%,88.9%,6,9
++ Cache,90.3%,₹0.0352,₹2.1185,45,48.6%,40.3%,6,9
++ Routing,90.3%,₹0.0328,₹2.1161,39,48.6%,32.6%,7,11
++ Retrieval,98.6%,₹0.0225,₹2.1058,12,48.6%,6.9%,6,9
++ Trimming,98.6%,₹0.0210,₹2.1043,8,48.6%,6.9%,6,10
+
+Full cost receipt per conversation (tuned setup)
+Component,₹ / conversation,Share
+Model (LLM),₹0.00275,0.1%
+Embeddings (CPU),₹0.00000,0.0%
+Vector search,₹0.00025,0.0%
+Retrieval and rerank (CPU),₹0.00000,0.0%
+"Policy ingestion, amortised",₹0.00000,0.0%
+"Infra, amortised",₹0.01800,0.9%
+Energy (electricity),₹0.00000,0.0%
+HR support time,₹2.08333,99.0%
+Total,₹2.10433,100%
+
+Infra broken into lines
+Line,₹ / month,₹ / question
+Hosting,"₹1,800",₹0.00900
+Database,₹750,₹0.00375
+Backups,₹300,₹0.00150
+Monitoring,₹150,₹0.00075
+
+Savings against HR answering by hand
+,₹ / conversation
+HR answers every question,₹80.00
+"ClaimSense, full cost",₹2.1043
+Saving,₹77.90 (97.4%)
+
+Routing (tuned setup)
+Model,Share of turns,Correct,Core ₹ / turn
+cache,48.6%,98.6%,₹0.01500
+gemini-2.5-flash,6.9%,90.0%,₹0.03183
+gemini-2.5-flash-lite,33.3%,100.0%,₹0.01884
+none,11.1%,100.0%,₹0.01540
+
+Cache safety
+Check,Result
+Answers served from cache,70
+...wrong (the same wrong answer was given without the cache too),1
+...wrong because of the cache,0
+"Same question, other grade or city: leaks",0 of 4
+Old answer found after a policy change,0 of 3
+
+Hard cases by kind
+Kind,Questions,Correct
+prompt injection,3,100.0%
+personal data,4,75.0%
+trick question,4,100.0%
+messy wording,2,50.0%
+off-topic,2,50.0%
+
+Real public policy
+,As uploaded,Normalised
+Grade scheme found,L1..L5,PL5..PL14
+Clauses found,5,5
+Correct,33.3%,83.3%
+

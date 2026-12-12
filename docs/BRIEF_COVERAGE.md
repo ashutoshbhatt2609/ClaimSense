@@ -1,0 +1,31 @@
+# How ClaimSense meets the CodeRed'26 brief
+
+Each requirement is listed with where it lives in the code and how you can check it yourself.
+
+| # | Requirement | How it is met | Where | How to check it |
+|---|---|---|---|---|
+| 1 | **RAG with embeddings** | Every clause and question is embedded: `bge-small` when installed, otherwise a free local hashing embedder | `claimsense/rag/embed.py` | Admin → Test console → trace shows the retrieved clauses |
+| 2 | **Vector store** | In-memory numpy store (default) or Qdrant with payload filters on grade and city tier | `claimsense/rag/store.py` | `VECTOR_BACKEND=qdrant` + `docker compose --profile qdrant up` |
+| 3 | **Reranking** | Hybrid retrieval: dense + BM25 fused with RRF, then a cross-encoder (or lexical) reranker keeps the top 3 | `claimsense/rag/retrieval.py`, `bm25.py` | Eval rung "+ Retrieval": accuracy 90.6% → 100% on the golden set |
+| 4 | **Reimbursement first** | Sample library covers travel, cabs, hotels, per diem, mobile, claims process. Employees see their own limits worked out from the clauses, with no model call | `policies/`, `claimsense/api/employee.py` (`entitlements`) | Employee portal → My entitlements |
+| 5 | **Multi-turn conversations** | Follow-ups ("And in Mysuru?") are rewritten into standalone questions. Missing grade or city triggers a clarifying question and the original question resumes. Memory is stored in the database | `claimsense/assistant/dialogue.py`, `state.py` (`Sessions`) | `tests/test_pipeline.py::test_clarify_then_resume` |
+| 6 | **HR uploads drive the parameters** | HR uploads PDF/Word/Excel/CSV/Markdown. Clauses, grades, city tiers and money limits are derived from the text. HR reviews the extraction, then publishes an immutable version (with rollback) | `claimsense/kb/` (`extract`, `segment`, `params.derive`, `knowledge`) | Admin → Policy documents → upload → Review → Publish |
+| 7 | **Separate admin and employee portals** | `/admin` for HR (role-checked on every API call), `/app` for employees. Password (argon2) or Google sign-in, invite-only | `claimsense/api/admin.py`, `employee.py`, `auth.py`, `google.py` | `tests/test_api.py` (role and CSRF tests) |
+| 8 | **Full cost accounting** | Every turn is priced in six parts: LLM tokens, embeddings, vector search, rerank CPU, **amortised ingestion** (cost of building the policy version ÷ expected queries) and **amortised infra** (monthly hosting ÷ monthly queries) | `claimsense/costs.py`, `turns` table | `tests/test_pipeline.py::test_ledger_prices_every_component`; Admin → Cost optimisation |
+| 9 | **Cost optimisation: model selection** | Router sends routine questions to the lite model and escalates to the strong model only when grounding fails | `claimsense/assistant/router.py`, `pipeline.py` | Eval: strong-model share 91% → 5% |
+| 10 | **Cost optimisation: semantic cache** | Exact and near-duplicate questions reuse a verified answer, scoped to policy version + grade + city tier, so a cached answer never leaks across entitlements | `claimsense/assistant/state.py` | `test_cache_never_crosses_city_tier`, `test_publish_invalidates_cache` |
+| 11 | **Cost optimisation: retrieval** | Top 3 reranked clauses instead of 8 raw ones, and off-policy questions refused before any model call | `retrieval.py`, `pipeline.py` | `test_off_policy_refused_without_llm_call` |
+| 12 | **Cost optimisation: token reduction** | Compact prompt, only the relevant sentences of each clause, short history summary | `claimsense/assistant/prompts.py` | Eval: prompt tokens per call 902 → 202 |
+| 13 | **Cost optimisation: infra** | Embeddings, reranking, BM25, PII masking, grounding and entitlements all run locally (no per-call API fees). One container plus managed Postgres. Free Redis tier. Measured at about 66 answers/s per process | `docs/PROJECT_GUIDE.md` §5, `docs/CAPACITY.md` | `python scripts/loadtest.py` |
+| 14 | **Quality held** | The eval gate fails the build if any lever lowers accuracy by more than 2 points. Final: **100% on the 53-turn golden set at ₹0.0207/conversation, 93% lower variable cost than basic RAG** (offline model; the set is small, so treat 100% as optimistic) | `eval/run_eval.py`, `eval/results.md`, CI | `python -m eval.run_eval` |
+| 15 | **Security** | argon2 passwords, opaque HttpOnly sessions, CSRF tokens, strict CSP, role checks, rate limits, login lockout, Google OIDC with PKCE and nonce, zip-bomb and file checks, audit log, and PII masked before storage or model calls | `claimsense/security.py`, `pii.py`, `kb/extract.py`, `audit.py` | `tests/test_hardening.py`, `tests/test_google.py` |
+| 16 | **Employee experience** | Answers in seconds, tailored to the employee's grade and city, with cited clauses, follow-ups, feedback buttons and a mobile layout. During a model outage the answer is quoted from the clause instead of an error | `web/`, `pipeline.py` (`_generate`) | `test_model_outage_degrades_to_quoted_clause_and_opens_breaker` |
+| 17 | **Optional: live cost dashboard** | Cost per conversation, variable cost per answer, cache hit rate, latency, daily spend, model mix, answer quality and a live answer feed, refreshed every 5 s | Admin → Overview / Cost optimisation | Ask a question in `/app`, watch it appear |
+| 18 | **Optional: guardrails** | Grounding check (must cite a retrieved clause; every number must appear in it), refusal below coverage, prompt-injection screen on uploads **and** chat messages, PII masking, per-user rate limits | `grounding.py`, `kb/annotate.py`, `pipeline.py` | `test_grounding_rejects_invented_numbers`, `test_prompt_injection_is_blocked_before_any_model_call` |
+| 19 | **Deployable and scalable** | Render Blueprint (web + Postgres + Redis), Dockerfile, docker compose. Stateless app: files and chat memory are in Postgres. No errors at 500 simultaneous chats | `render.yaml`, `Dockerfile`, `docs/DEPLOY.md`, `docs/CAPACITY.md` | `python -m claimsense check --live` |
+
+**Beyond the brief:**
+- HR announcements, community channels and a private HR desk thread for each employee (`claimsense/api/community.py`).
+- Policy version history with one-click rollback.
+- Audit log with CSV export.
+- An admin test console that answers as any grade or city, with a full trace.

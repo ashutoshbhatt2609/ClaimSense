@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Policy assistant · ClaimSense</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/css/app.css">
+<script type="module" src="/assets/js/employee.js"></script>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <button class="btn ghost icon only-narrow" id="toggle-convs" aria-label="Conversations"></button>
+    <div id="brand"></div>
+    <div class="date" id="today"></div>
+    <nav class="seg views" id="views" aria-label="Sections"></nav>
+    <span class="spacer"></span>
+    <button class="btn ghost sm only-narrow" id="toggle-panel" aria-label="My entitlements"><span class="lbl">My entitlements</span></button>
+    <a class="btn sm hidden" id="admin-link" href="/admin" aria-label="HR admin"><span class="lbl">HR admin</span></a>
+    <div class="menu" id="menu"></div>
+  </header>
+  <div class="workspace" id="workspace">
+    <aside class="convs" aria-label="Conversations">
+      <div class="top"><button class="btn primary" id="new-chat" style="width:100%"></button></div>
+      <div class="list" id="conv-list"></div>
+    </aside>
+    <section class="chat" aria-label="Chat">
+      <div class="chat-h"><h2>Policy assistant</h2><span class="spacer"></span><span id="kb-badge"></span></div>
+      <div class="log" id="log" aria-live="polite"></div>
+      <div class="composer">
+        <form id="composer">
+          <label class="sr-only" for="q">Your question</label>
+          <textarea id="q" rows="1" maxlength="1000" placeholder="Ask about a limit, a claim or a policy…"></textarea>
+          <button class="btn primary" id="send" type="submit" aria-label="Send"></button>
+        </form>
+        <p class="note">Answers come from the published HR policies and cite the clause they use. Personal details such as phone or PAN numbers are removed before processing.</p>
+      </div>
+    </section>
+    <aside class="panel" id="panel" aria-label="Your profile and entitlements"></aside>
+  </div>
+  <div class="view news hidden" id="view-news" aria-label="Announcements"></div>
+  <div class="hidden" id="view-community" aria-label="Community"></div>
+</div>
+</body>
+</html>

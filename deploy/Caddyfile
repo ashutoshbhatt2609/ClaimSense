@@ -1,0 +1,8 @@
+# HTTPS in front of the API. Caddy gets and renews the certificate for $DOMAIN automatically.
+{$DOMAIN} {
+	encode gzip
+	request_body {
+		max_size 320MB
+	}
+	reverse_proxy api:8000
+}

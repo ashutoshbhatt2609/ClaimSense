@@ -1,0 +1,201 @@
+"""The ClaimSense turn pipeline.
+
+message → context builder → cache → hybrid retrieval → rerank → refuse? → clarify? → router → LLM
+        → grounding check (escalate or fall back) → cache store → cost ledger
+"""
+from __future__ import annotations
+
+import logging
+import time
+import uuid
+
+from ..config import Levers, Settings
+from ..costs import Ledger, Meter
+from ..kb.annotate import scan_injection
+from ..kb.knowledge import KnowledgeBase
+from ..pii import strip_masks
+from . import grounding, prompts
+from .dialogue import clarify_text, is_followup, missing_details, standalone
+from .llm import CircuitBreaker, MockLLM
+from .router import route
+from .state import SemanticCache, Sessions
+
+log = logging.getLogger("claimsense.assistant")
+
+FALLBACK = "I couldn't confirm this from the policy documents. Please raise it with the HR team."
+REFUSE = ("I couldn't find this in the HR policies I have. Please check with the HR team, "
+          "or ask about travel, expenses, reimbursements, leave or benefits.")
+NO_KB = "The HR policy library has not been published yet. Please check back once HR has uploaded the policies."
+BLOCKED = ("I can only answer questions about the HR policies, and I can't change how I work. "
+           "Please ask about a limit, a claim or a policy.")
+ONLY_PII = ("I removed the personal details from your message and there was no question left to answer. "
+            "Please ask again without phone, PAN, bank or card numbers.")
+
+
+class Assistant:
+    def __init__(self, settings: Settings, kb: KnowledgeBase, ledger: Ledger, llm, kv):
+        self.s, self.kb, self.ledger, self.llm = settings, kb, ledger, llm
+        self.cache = SemanticCache(kv, settings.cache_threshold)
+        self.sessions = Sessions(ledger.db)
+        self.breaker = CircuitBreaker()
+        self.extractive = MockLLM()          # zero-cost, grounded answers when the model is unavailable
+
+    def chat(self, conv_id: str | None, message: str, profile: dict | None = None,
+             levers: Levers = Levers(), run: str = "live", user_id: int | None = None, db=None) -> dict:
+        t0 = time.perf_counter()
+        shown = message                       # what the cost log shows HR, masks included ("[phone removed]")
+        message = strip_masks(message)        # mask words like "phone" must not steer retrieval
+        snap = self.kb.current()              # one consistent knowledge-base version for the whole turn
+        params = snap.params
+        conv_id = conv_id or uuid.uuid4().hex[:16]
+        state = self.sessions.get(conv_id)
+        if profile:
+            state["profile"].update({k: v for k, v in profile.items() if v})
+        state["turn"] += 1
+        meter = Meter()
+        prof = state["profile"]
+        ctx = dict(shown=shown, db=db, conv_id=conv_id, state=state, run=run, t0=t0, meter=meter, message=message, snap=snap,
+                   user_id=user_id)
+
+        if not snap.clauses:
+            return self._finish(ctx, message, "refuse", NO_KB, [], "none", "knowledge base empty")
+        if not message:
+            return self._finish(ctx, message, "refuse", ONLY_PII, [], "none", "only personal details")
+        if scan_injection(message):
+            # Guardrail: attempts to re-instruct the assistant stop here, before any model call (no cost, no risk).
+            return self._finish(ctx, message, "refuse", BLOCKED, [], "none", "guardrail: instruction override blocked")
+
+        # 1. Answer to our clarifying question? Pick the details out and resume the original question.
+        question = message.strip()
+        followup = False
+        if state.get("pending_q"):
+            prof["city"] = params.find_city(message) or prof.get("city")
+            prof["grade"] = params.find_grade(message) or prof.get("grade")
+            question, state["pending_q"] = state["pending_q"], None
+        else:
+            followup = is_followup(question, state.get("last_q"))
+        full_q = standalone(question, state) if followup else question
+        retrieval_q = f"{question} {question} {state['last_q']}" if followup else question
+
+        grade = params.find_grade(full_q) or prof.get("grade")
+        if grade and grade not in params.grades:
+            grade = params.canonical_grade(grade)
+        city = params.find_city(question) or prof.get("city")
+        tier = params.tier_of(city)
+
+        # 2. Semantic cache, scoped to knowledge-base version + grade + tier.
+        te = time.perf_counter()
+        qvec = snap.index.embedder.embed_query(full_q)
+        meter.embed_seconds += time.perf_counter() - te
+        scope = f"{run}:" + SemanticCache.scope(snap.version, grade, tier)
+        if levers.cache:
+            tc = time.perf_counter()
+            hit, sim = self._cache_lookup(scope, qvec, full_q)
+            meter.cpu_seconds += time.perf_counter() - tc
+            if hit:
+                p = hit["p"]
+                return self._finish(ctx, full_q, "answer", p["answer"], p["citations"], "cache",
+                                    f"cache hit ({sim:.2f})", cache_hit=True, grounded=True,
+                                    root=question if not followup else None)
+
+        # 3. Retrieval (dense only in basic mode; hybrid + rerank + top-3 when tuned).
+        hits = snap.index.retrieve(retrieval_q, qvec, grade, tier, levers.retrieval, meter)
+        if not hits or snap.index.coverage(retrieval_q, hits) < self.s.refuse_below:
+            return self._finish(ctx, full_q, "refuse", REFUSE, [], "none", "not in policy", grounded=True, hits=hits)
+
+        # 4. Does the answer depend on a detail we do not have? Ask once, without a model call.
+        missing = missing_details(hits, grade, tier)
+        if missing:
+            state["pending_q"] = full_q if followup else question
+            return self._finish(ctx, full_q, "clarify", clarify_text(missing, params), [], "none",
+                                "needs " + " and ".join(missing), hits=hits)
+
+        # 5. Route, generate, check grounding; escalate once, then fall back.
+        focus = question if followup else full_q     # what the employee is asking about right now
+        model, reason = route(focus, hits, self.s, levers)
+        system, user = prompts.build(full_q, hits, {**prof, "grade": grade, "city": city}, tier, state,
+                                     levers.trimming, params)
+        gen = dict(question=focus, hits=hits, grade=grade, tier=tier, params=params)
+        res, model, reason = self._generate(system, user, model, reason, gen)
+        meter.calls += res.calls
+        ok, why = grounding.check(res.answer, res.citations, hits, params)
+        if not ok and model not in (self.s.model_strong, "extractive"):
+            model, reason = self.s.model_strong, f"{reason}; escalated ({why})"
+            res, model, reason = self._generate(system, user, model, reason, gen)
+            meter.calls += res.calls
+            ok, why = grounding.check(res.answer, res.citations, hits, params)
+        if not ok:
+            return self._finish(ctx, full_q, "fallback", FALLBACK, [], model, f"{reason}; {why}", grounded=False,
+                                hits=hits)
+
+        if levers.cache:
+            self._cache_store(scope, qvec, full_q, {"answer": res.answer, "citations": res.citations})
+        return self._finish(ctx, full_q, "answer", res.answer, res.citations, model, reason, grounded=True,
+                            hits=hits, root=question if not followup else None, used={"grade": grade, "tier": tier})
+
+    # ------------------------------------------------------------------
+    def _cache_lookup(self, scope, qvec, question):
+        """The cache only saves money; if it is unreachable the turn goes on as a miss."""
+        try:
+            return self.cache.lookup(scope, qvec, question)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Semantic cache unavailable (%s); treating as a miss", type(e).__name__)
+            return None, 0.0
+
+    def _cache_store(self, scope, qvec, question, payload):
+        try:
+            self.cache.store(scope, qvec, question, payload)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Semantic cache unavailable (%s); answer not cached", type(e).__name__)
+
+    def _generate(self, system, user, model, reason, gen):
+        """Call the model. If it is unavailable (outage, quota, timeout, or the circuit breaker is open), answer
+        straight from the best retrieved clause instead of failing: grounded, cited, and free."""
+        if self.breaker.allow():
+            try:
+                res = self.llm.generate(system, user, model, **gen)
+                self.breaker.success()
+                return res, model, reason
+            except Exception as e:  # noqa: BLE001  (any provider failure degrades the same way)
+                self.breaker.failure()
+                log.warning("LLM call failed (%s); answering from the clause directly", type(e).__name__)
+        res = self.extractive.generate(system, user, "extractive", **gen)
+        res.calls = []                                   # no model was paid for
+        return res, "extractive", f"{reason}; model unavailable, quoted the clause"
+
+    # ------------------------------------------------------------------
+    def _finish(self, ctx, full_q, outcome, answer, citations, model, reason, cache_hit=False, grounded=True,
+                hits=None, root=None, used=None) -> dict:
+        state, meter, snap, message = ctx["state"], ctx["meter"], ctx["snap"], ctx["message"]
+        if root:
+            state["last_q"] = root
+        if outcome != "clarify":
+            state["history"].append([message, answer])
+            state["history"] = state["history"][-12:]
+            state["summary"] = f"Employee last asked: {full_q[:200]}" + (f" (answered from {', '.join(citations)})"
+                                                                           if citations else "")
+        self.sessions.save(ctx["conv_id"], state, db=ctx["db"])
+        cost = meter.price(self.s, snap.ingest_cost_inr)
+        latency = (time.perf_counter() - ctx["t0"]) * 1000
+        pt = sum(c["in"] for c in meter.calls)
+        ot = sum(c["out"] for c in meter.calls)
+        self.ledger.record(ctx["run"], ctx["conv_id"], state["turn"], {
+            "question": ctx.get("shown") or message, "standalone": full_q, "outcome": outcome, "model": model, "route_reason": reason,
+            "cache_hit": cache_hit, "grounded": grounded, "prompt_tokens": pt, "output_tokens": ot,
+            "llm_calls": len(meter.calls), "latency_ms": latency}, cost, user_id=ctx["user_id"],
+            kb_version=snap.version, db=ctx["db"])
+        by_id = snap.by_id
+        prof = state["profile"]
+        tier = snap.params.tier_of(prof.get("city"))
+        return {
+            "conv_id": ctx["conv_id"], "type": outcome, "answer": answer,
+            "citations": [{"id": c, "title": by_id[c].title, "policy": by_id[c].policy,
+                           "document": by_id[c].document_title} for c in citations if c in by_id],
+            "model": model, "route_reason": reason, "cache_hit": cache_hit, "grounded": grounded,
+            "tokens": {"prompt": pt, "output": ot, "calls": len(meter.calls)},
+            "cost_inr": {**{k: round(v, 6) for k, v in cost.items()}, "total": round(sum(cost.values()), 6)},
+            "latency_ms": round(latency, 1), "standalone": full_q, "kb_version": snap.version,
+            "profile": {**prof, "tier": snap.params.tier_label(tier) if tier else None},
+            "retrieved": [{"id": h.clause.id, "score": round(h.score, 3), "superseded_by": h.superseded_by}
+                          for h in (hits or [])],
+        }

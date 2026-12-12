@@ -1,0 +1,31 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "claimsense",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-m",
+        "uvicorn",
+        "claimsense.main:app",
+        "--port",
+        "8000"
+      ],
+      "port": 8000
+    },
+    {
+      "name": "claimsense-pitch",
+      "runtimeExecutable": "python",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8020",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "C:/Users/Lenovo/OneDrive/Desktop/claimsense-pitch"
+      ],
+      "port": 8020
+    }
+  ]
+}

@@ -1,0 +1,394 @@
+"""Knowledge-base lifecycle.
+
+    HR uploads a file ─► extract text ─► split into clauses ─► tag grades / tiers / category / amendments
+                     ─► derive policy parameters (grade scheme, city tiers, categories, limits)
+                     ─► HR reviews and corrects ─► publish ─► immutable KBVersion ─► every worker serves it
+
+The draft (documents + clause rows + parameter overrides) is mutable; a published version never changes, so a
+rollback is simply re-activating an older version.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
+
+from .. import audit
+from ..costs import llm_cost
+from ..db import Database, utcnow
+from ..models import ClauseRow, ConfigEntry, Document, DocumentFile, KBVersion
+from ..rag.retrieval import PolicyIndex
+from ..rag.store import get_store
+from .annotate import annotate, extract_limits, limit_conflicts, llm_annotate
+from .clause import Clause
+from .extract import SUPPORTED, ExtractionError, extract
+from .params import Params, derive, merge
+from .segment import segment
+
+log = logging.getLogger("claimsense.kb")
+
+_STOP = {"policy", "policies", "and", "the", "of", "hr", "document", "doc", "final", "v", "version", "company",
+         "india", "manual", "guidelines", "guideline", "draft", "new", "updated", "copy"}
+
+
+def _slug(text: str) -> str:
+    words = [w for w in re.findall(r"[a-z]+", text.lower()) if w not in _STOP]
+    return "-".join(words[:3]) or "policy"
+
+
+def derive_code(name: str, taken: set[str]) -> str:
+    words = [w for w in re.findall(r"[a-z]+", name.lower()) if w not in _STOP] or ["doc"]
+    if len(words) >= 2:
+        code = "".join(w[0] for w in words[:3]).upper()
+    else:
+        w = words[0]
+        code = (w[0] + "".join(ch for ch in w[1:] if ch not in "aeiou"))[:3].upper()
+        code = code if len(code) >= 2 else w[:3].upper()
+    base, n = code, 2
+    while code in taken:
+        code, n = f"{base}{n}", n + 1
+    return code
+
+
+@dataclass
+class Draft:
+    clauses: list[Clause]
+    params: Params
+    extracted: Params
+    notes: list[str]
+    warnings: list[str]
+    version: str
+    document_ids: list[int]
+    limits: list[dict] = field(default_factory=list)
+
+
+@dataclass
+class Snapshot:
+    id: int | None
+    version: str
+    params: Params
+    index: PolicyIndex
+    limits: list[dict]
+    ingest_cost_inr: float
+    published_at: datetime | None
+    build: dict = field(default_factory=dict)
+
+    @property
+    def clauses(self) -> list[Clause]:
+        return self.index.clauses
+
+    @property
+    def by_id(self) -> dict[str, Clause]:
+        return self.index.by_id
+
+
+class KnowledgeBase:
+    def __init__(self, settings, db: Database, embedder, reranker, llm):
+        self.s, self.db, self.embedder, self.reranker, self.llm = settings, db, embedder, reranker, llm
+        self._lock = threading.RLock()
+        self._checked = 0.0
+        empty = Params()
+        self._snap = Snapshot(None, "", empty, PolicyIndex([], embedder, get_store(settings), reranker, settings),
+                              [], 0.0, None)
+        self._snap.index.build("empty")
+
+    # =========================================================== serving
+    def current(self) -> Snapshot:
+        """The active version. Workers re-check the database every few seconds, so a publish reaches all of them.
+
+        Never blocks a request: one thread does the check (a single indexed id lookup) while the others keep serving
+        the current snapshot, and a database hiccup during the check leaves the current snapshot in place.
+        """
+        if time.monotonic() - self._checked > self.s.kb_refresh_seconds and self._lock.acquire(blocking=False):
+            try:
+                self._refresh_locked(force=False)
+            except Exception:  # noqa: BLE001
+                log.exception("Knowledge-base refresh failed; still serving %s", self._snap.version or "nothing")
+            finally:
+                self._lock.release()
+        return self._snap
+
+    def refresh(self, force: bool = False) -> None:
+        with self._lock:
+            self._refresh_locked(force)
+
+    def _refresh_locked(self, force: bool) -> None:
+        self._checked = time.monotonic()
+        with self.db.session() as s:
+            active_id = s.scalar(select(KBVersion.id).where(KBVersion.is_active).order_by(KBVersion.id.desc()).limit(1))
+            if active_id is None or (not force and active_id == self._snap.id):
+                return
+            snap = self._build(s.get(KBVersion, active_id))
+        self._snap = snap
+        log.info("Serving knowledge base %s (%d clauses)", snap.version, len(snap.clauses))
+
+    def _build(self, row: KBVersion) -> Snapshot:
+        params = Params.from_dict(row.params)
+        clauses = [Clause.from_dict(d) for d in row.clauses]
+        index = PolicyIndex(clauses, self.embedder, get_store(self.s), self.reranker, self.s)
+        info = index.build(row.version)
+        limits = [lim for c in clauses for lim in extract_limits(c, params)]
+        return Snapshot(row.id, row.version, params, index, limits, row.ingest_cost_inr, row.published_at, info)
+
+    @staticmethod
+    def _active_row(s: Session) -> KBVersion | None:
+        return s.scalars(select(KBVersion).where(KBVersion.is_active).order_by(KBVersion.id.desc())).first()
+
+    # =========================================================== config
+    @staticmethod
+    def get_config(s: Session, key: str) -> dict:
+        row = s.get(ConfigEntry, key)
+        return dict(row.value) if row else {}
+
+    @staticmethod
+    def set_config(s: Session, key: str, value: dict, actor=None) -> None:
+        row = s.get(ConfigEntry, key)
+        if row is None:
+            s.add(ConfigEntry(key=key, value=value, updated_by=getattr(actor, "id", None)))
+        else:
+            row.value, row.updated_at, row.updated_by = value, utcnow(), getattr(actor, "id", None)
+
+    # =========================================================== authoring
+    def ingest(self, s: Session, filename: str, data: bytes, actor=None) -> Document:
+        name = Path(filename.replace("\\", "/")).name.strip()[:200] or "upload"
+        ext = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        if ext not in SUPPORTED:
+            raise ValueError(f"Unsupported file type '{ext or name}'. Upload PDF, DOCX, XLSX, CSV, MD or TXT.")
+        if len(data) > self.s.max_upload_mb * 1024 * 1024:
+            raise ValueError(f"The file is larger than {self.s.max_upload_mb:g} MB")
+        if not data:
+            raise ValueError("The file is empty")
+        sha = hashlib.sha256(data).hexdigest()
+        dup = s.scalars(select(Document).where(Document.sha256 == sha, Document.status != "archived")).first()
+        if dup:
+            raise ValueError(f"This file is already uploaded as “{dup.title}”")
+        if s.get(DocumentFile, sha) is None:
+            s.add(DocumentFile(sha256=sha, content=data, size_bytes=len(data)))
+        doc = Document(filename=name, stored_path=f"db:{sha}", sha256=sha, file_type=ext.lstrip("."),
+                       size_bytes=len(data), title=Path(name).stem[:200], code="DOC", policy=_slug(Path(name).stem),
+                       status="processing", uploaded_by=getattr(actor, "id", None))
+        s.add(doc)
+        s.flush()
+        self._process(s, doc, data)
+        audit.record(s, "document.upload", actor, f"document:{doc.id}",
+                     {"filename": name, "status": doc.status, "clauses": len(doc.clauses)})
+        return doc
+
+    @staticmethod
+    def file_bytes(s: Session, doc: Document) -> bytes | None:
+        """Original upload. New uploads live in the database; older installs may still have them on disk."""
+        row = s.get(DocumentFile, doc.sha256)
+        if row is not None:
+            return row.content
+        path = Path(doc.stored_path)
+        if not doc.stored_path.startswith("db:") and path.is_file():
+            data = path.read_bytes()
+            s.add(DocumentFile(sha256=doc.sha256, content=data, size_bytes=len(data)))   # migrate on first read
+            doc.stored_path = f"db:{doc.sha256}"
+            return data
+        return None
+
+    def reprocess(self, s: Session, doc: Document, actor=None) -> Document:
+        data = self.file_bytes(s, doc)
+        if data is None:
+            raise ValueError("The original file is no longer stored, so it cannot be read again")
+        doc.clauses.clear()
+        s.flush()
+        self._process(s, doc, data)
+        audit.record(s, "document.reprocess", actor, f"document:{doc.id}", {"clauses": len(doc.clauses)})
+        return doc
+
+    def _process(self, s: Session, doc: Document, data: bytes) -> None:
+        try:
+            kind, blocks = extract(doc.filename, data)
+        except ExtractionError as e:
+            doc.status, doc.error = "failed", str(e)
+            return
+        parsed = segment(blocks, Path(doc.filename).stem.replace("_", " ").replace("-", " ").title())
+        if not parsed.sections:
+            doc.status, doc.error = "failed", "No policy sections could be found in the file."
+            return
+        doc.file_type = kind
+        doc.title = parsed.title[:200]
+        doc.policy = _slug(parsed.meta.get("policy") or doc.title or doc.filename)
+        doc.doc_version = parsed.meta.get("version", "1")[:40]
+        taken = {c for (c,) in s.execute(select(Document.code).where(Document.id != doc.id,
+                                                                      Document.status != "archived"))}
+        doc.code = re.sub(r"[^A-Z0-9]", "", (parsed.meta.get("code") or "").upper())[:8] or derive_code(doc.policy, taken)
+
+        # Parameters as they would be with this document added (so a new grade scheme is understood at once)
+        texts, cats = self._draft_texts(s, exclude=doc.id)
+        texts += [f"{x.title}. {x.body}" for x in parsed.sections]
+        extracted, _ = derive(texts, cats)
+        params = merge(extracted, self.get_config(s, "param_overrides"))
+
+        labels = [annotate(sec, params) for sec in parsed.sections]
+        method, cost = ("structured" if parsed.structured else "rules"), 0.0
+        if not parsed.structured and self.s.llm_annotation and self.s.llm_provider != "mock":
+            llm_labels, usage = llm_annotate(parsed.sections, params, self.llm, self.s.model_lite)
+            if usage:
+                cost = llm_cost(self.s, usage["model"], usage["in"], usage["out"])
+            for row in llm_labels or []:
+                if 0 <= row["i"] < len(labels) and not parsed.sections[row["i"]].explicit:
+                    lab = labels[row["i"]]
+                    lab["category"] = row["category"] or lab["category"]
+                    lab["grades"], lab["tiers"] = row["grades"], row["tiers"]
+                    lab["supersedes"] = sorted(set(lab["supersedes"]) | set(row["supersedes"]))
+            if llm_labels:
+                method = "llm"
+
+        used: set[str] = set()
+        warnings: list[str] = []
+        for i, (sec, lab) in enumerate(zip(parsed.sections, labels), 1):
+            if sec.key and not sec.numbered:
+                key = sec.key
+            elif sec.key:
+                key = f"{doc.code}-{sec.key}"
+            else:
+                key = f"{doc.code}-{i}"
+            base, n = key, 2
+            while key in used:
+                key, n = f"{base}-{n}", n + 1
+            used.add(key)
+            if lab["flags"]:
+                warnings.append(f"{key} was held back for review: {lab['flags'][0]}")
+            doc.clauses.append(ClauseRow(key=key[:64], title=sec.title[:255], body=sec.body, category=lab["category"][:64],
+                                         grades=lab["grades"], tiers=lab["tiers"], supersedes=lab["supersedes"],
+                                         effective_from=lab["effective_from"], position=i, flags=lab["flags"],
+                                         included=not lab["flags"]))
+        if not parsed.structured:
+            warnings.append(f"Applicability was inferred ({method}); check the grades, tiers and categories below")
+        doc.warnings, doc.method, doc.extraction_cost_inr = warnings, method, cost
+        doc.text_chars = sum(len(x.body) for x in parsed.sections)
+        doc.status, doc.error, doc.updated_at = "ready", None, utcnow()
+
+    def _draft_texts(self, s: Session, exclude: int | None = None) -> tuple[list[str], list[str]]:
+        q = (select(ClauseRow.title, ClauseRow.body, ClauseRow.category).join(Document)
+             .where(Document.status == "ready", ClauseRow.included))
+        if exclude is not None:
+            q = q.where(Document.id != exclude)
+        rows = s.execute(q).all()
+        return [f"{t}. {b}" for t, b, _ in rows], [c for _, _, c in rows]
+
+    # =========================================================== draft and publish
+    def draft(self, s: Session) -> Draft:
+        docs = s.scalars(select(Document).where(Document.status == "ready").order_by(Document.id)).all()
+        rows = [(d, r) for d in docs for r in d.clauses if r.included]
+        extracted, notes = derive([f"{r.title}. {r.body}" for _, r in rows], [r.category for _, r in rows])
+        params = merge(extracted, self.get_config(s, "param_overrides"))
+        clauses: list[Clause] = []
+        warnings: list[str] = []
+        seen: set[str] = set()
+        for d, r in rows:
+            key, n = r.key, 2
+            while key in seen:
+                key, n = f"{r.key}-{n}", n + 1
+            if key != r.key:
+                warnings.append(f"Clause id {r.key} in “{d.title}” is used twice; served as {key}")
+            seen.add(key)
+            if r.grades and set(r.grades) - set(params.grades):
+                warnings.append(f"{key} names grades outside the grade scheme: {sorted(set(r.grades) - set(params.grades))}")
+            grades = [g for g in params.grades if g in (r.grades or params.grades)] or list(params.grades)
+            tiers = [t for t in params.tiers if t in (r.tiers or params.tiers)] or list(params.tiers)
+            text = f"{r.title}. {r.body}"
+            clauses.append(Clause(
+                id=key, title=r.title, policy=d.policy, version=d.doc_version, body=r.body, grades=grades,
+                tiers=tiers, claims=[r.category], supersedes=list(r.supersedes or []), effective_from=r.effective_from,
+                document_id=d.id, document_title=d.title,
+                depends_grade=len(grades) < len(params.grades) or bool(params.grade_spans(text)),
+                depends_tier=len(tiers) < len(params.tiers) or bool(params.tiers_in(text))))
+        ids = {c.id for c in clauses}
+        for c in clauses:
+            for t in c.supersedes:
+                if t not in ids:
+                    warnings.append(f"{c.id} says it supersedes {t}, which is not in the knowledge base")
+        limits = [lim for c in clauses for lim in extract_limits(c, params)]
+        warnings += limit_conflicts(clauses, limits, params)
+        core = {k: v for k, v in params.to_dict().items() if k != "sources"}
+        version = hashlib.sha1(json.dumps({"c": [c.to_dict() for c in clauses], "p": core}, sort_keys=True,
+                                          ensure_ascii=False).encode()).hexdigest()[:10]
+        return Draft(clauses, params, extracted, notes, warnings, version, [d.id for d in docs], limits)
+
+    def draft_limits(self, draft: Draft) -> list[dict]:
+        return draft.limits
+
+    def publish(self, s: Session, actor=None, note: str | None = None) -> KBVersion:
+        with self._lock:
+            d = self.draft(s)
+            if not d.clauses:
+                raise ValueError("There is nothing to publish yet. Upload at least one policy document.")
+            active = self._active_row(s)
+            if active and active.version == d.version:
+                raise ValueError("Nothing has changed since the last publish.")
+            prev = set(active.document_ids) if active else set()
+            extraction = sum(doc.extraction_cost_inr for doc in s.scalars(
+                select(Document).where(Document.id.in_(d.document_ids))) if doc.id not in prev)
+            row = KBVersion(version=d.version, is_active=False, published_by=getattr(actor, "id", None),
+                            note=(note or "")[:255] or None, clause_count=len(d.clauses), document_ids=d.document_ids,
+                            clauses=[c.to_dict() for c in d.clauses], params=d.params.to_dict())
+            snap = self._build(row)          # builds embeddings + index; fails before anything is switched
+            row.ingest_cost_inr = snap.build["cost_inr"] + extraction
+            s.execute(update(KBVersion).values(is_active=False))
+            row.is_active = True
+            s.add(row)
+            audit.record(s, "kb.publish", actor, f"kb:{d.version}",
+                         {"clauses": len(d.clauses), "documents": len(d.document_ids), "warnings": d.warnings[:20]})
+            s.commit()
+            snap.id, snap.ingest_cost_inr, snap.published_at = row.id, row.ingest_cost_inr, row.published_at
+            self._snap, self._checked = snap, time.monotonic()
+            log.info("Published knowledge base %s (%d clauses)", d.version, len(d.clauses))
+            return row
+
+    def activate(self, s: Session, version_id: int, actor=None) -> KBVersion:
+        row = s.get(KBVersion, version_id)
+        if row is None:
+            raise LookupError("Version not found")
+        s.execute(update(KBVersion).values(is_active=False))
+        row.is_active = True
+        audit.record(s, "kb.rollback", actor, f"kb:{row.version}")
+        s.commit()
+        self.refresh(force=True)
+        return row
+
+    def status(self, s: Session) -> dict:
+        d = self.draft(s)
+        active = self._active_row(s)
+        versions = s.scalars(select(KBVersion).order_by(KBVersion.id.desc()).limit(20)).all()
+        total_ingest = s.scalar(select(func.sum(KBVersion.ingest_cost_inr))) or 0.0
+        return {
+            "active": _version_info(active) if active else None,
+            "pending": active is None or active.version != d.version,
+            "draft": {"version": d.version, "clauses": len(d.clauses), "documents": len(d.document_ids),
+                      "warnings": d.warnings, "notes": d.notes},
+            "versions": [_version_info(v) for v in versions],
+            "ingestion_spend_inr": total_ingest,
+        }
+
+    def seed(self, folder: Path, actor=None) -> bool:
+        """Load the sample policies on first start, so a fresh install works out of the box."""
+        with self.db.session() as s:
+            if s.scalar(select(func.count(Document.id))):
+                return False
+            files = sorted(p for p in Path(folder).glob("*") if p.suffix.lower() in SUPPORTED)
+            if not files:
+                return False
+            for f in files:
+                self.ingest(s, f.name, f.read_bytes(), actor)
+            s.flush()
+            self.publish(s, actor, note="Sample policies loaded at first start")
+        return True
+
+
+def _version_info(v: KBVersion) -> dict:
+    return {"id": v.id, "version": v.version, "active": v.is_active, "published_at": v.published_at.isoformat() + "Z",
+            "clauses": v.clause_count, "documents": len(v.document_ids or []), "note": v.note,
+            "ingest_cost_inr": v.ingest_cost_inr}

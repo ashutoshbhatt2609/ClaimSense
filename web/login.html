@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · ClaimSense</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/css/app.css">
+<script type="module" src="/assets/js/login.js"></script>
+</head>
+<body>
+<div class="auth">
+  <aside class="auth-side">
+    <div class="logo"><div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg></div><span>Claim<em>Sense</em></span></div>
+    <div>
+      <h2>Clear answers on reimbursements, straight from your HR policies.</h2>
+      <div class="auth-pills"><span class="p1">Travel</span><span class="p2">Hotels</span><span class="p3">Per diem</span><span class="p2">Learning</span><span class="p1">Mobile &amp; internet</span></div>
+      <ul>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.8 10A10 10 0 1 1 17 3.34"/><path d="m9 11 3 3L22 4"/></svg><span>Answers worked out for your grade and city, with the clause they come from.</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.8 10A10 10 0 1 1 17 3.34"/><path d="m9 11 3 3L22 4"/></svg><span>Always on the latest policy version HR has published.</span></li>
+        <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.8 10A10 10 0 1 1 17 3.34"/><path d="m9 11 3 3L22 4"/></svg><span>Personal details are masked before any question is processed.</span></li>
+      </ul>
+    </div>
+    <small style="opacity:.7">HR policy assistant</small>
+  </aside>
+  <main class="auth-main">
+    <form class="auth-card" id="login" novalidate>
+      <div>
+        <h1>Sign in</h1>
+        <p class="muted" style="margin-top:6px">Use your work email. HR administrators and employees sign in here.</p>
+      </div>
+      <div id="error"></div>
+      <div id="sso" class="stack hidden" style="gap:14px"></div>
+      <div class="field"><label for="email">Work email</label><input class="input" id="email" type="email" autocomplete="username" required></div>
+      <div class="field"><label for="password">Password</label><input class="input" id="password" type="password" autocomplete="current-password" required></div>
+      <button class="btn primary" type="submit" id="submit" >Sign in</button>
+      <p class="small muted">New here? Open the activation link HR sent you to set your password. Forgot your password? Ask HR for a new link.</p>
+    </form>
+  </main>
+</div>
+</body>
+</html>

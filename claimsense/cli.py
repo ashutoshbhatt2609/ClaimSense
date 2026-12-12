@@ -1,0 +1,167 @@
+"""Management commands.
+
+    python -m claimsense init                    create tables, the first admin, and load sample policies
+    python -m claimsense create-admin EMAIL      add an HR admin (or promote an employee); prints an activation link
+    python -m claimsense check                   print the effective configuration and any production problems
+
+`init` is run once before the web workers start (the Docker image does this), so several workers never race to
+create the first admin or load the sample policies.
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from datetime import timedelta
+
+from sqlalchemy import select
+
+from . import __version__, audit
+from .config import Settings, load_dotenv
+from .db import utcnow
+from .models import User
+from .security import new_token, token_hash
+
+
+def _services():
+    from .services import Services
+
+    load_dotenv()
+    return Services(Settings())
+
+
+def cmd_init(_args) -> int:
+    svc = _services()
+    svc.startup()
+    snap = svc.kb.current()
+    print(f"ClaimSense {__version__} initialised: database ready, knowledge base "
+          f"{snap.version or 'empty'} ({len(snap.clauses)} clauses)")
+    svc.shutdown()
+    return 0
+
+
+def cmd_create_admin(args) -> int:
+    svc = _services()
+    email = args.email.strip().lower()
+    with svc.db.session() as s:
+        user = s.scalars(select(User).where(User.email == email)).first()
+        if user:
+            user.role, user.is_active = "admin", True
+            action = "promoted"
+        else:
+            user = User(email=email, name=args.name or email.split("@")[0].replace(".", " ").title(), role="admin")
+            s.add(user)
+            action = "created"
+        token = new_token()
+        user.invite_token_hash = token_hash(token)
+        user.invite_expires_at = utcnow() + timedelta(hours=svc.settings.invite_hours)
+        s.flush()
+        audit.record(s, "user.cli_admin", None, f"user:{user.id}", {"email": email, "action": action})
+    print(f"Admin {email} {action}. Send them this one-time link to set a password "
+          f"(valid {svc.settings.invite_hours:g} hours):")
+    print(f"{svc.settings.public_url.rstrip('/')}/activate?token={token}")
+    svc.shutdown()
+    return 0
+
+
+def cmd_check(args) -> int:
+    """Pre-flight: print the effective configuration, refuse unsafe production settings, warn about risky ones,
+    and with --live actually reach the database, Redis and the Gemini API."""
+    load_dotenv()
+    st = Settings()
+    db = st.database_url.split("@")[-1] if "@" in st.database_url else (st.database_url or "SQLite in DATA_DIR")
+    print(f"environment     {st.app_env}")
+    print(f"database        {db}")
+    print(f"llm             {st.llm_provider} ({st.model_lite} / {st.model_strong})")
+    print(f"retrieval       embedder={st.embedder} reranker={st.reranker} vectors={st.vector_backend}")
+    print(f"answer cache    {st.cache_backend}   (conversation memory: database)")
+    print(f"public url      {st.public_url}  secure cookies={st.cookie_secure}")
+    if st.google_enabled:
+        domains = ", ".join(sorted(st.google_domains)) or "any (HR-added accounts only)"
+        print(f"google sign-in  on, domains: {domains}")
+        print(f"                redirect URI to register: {st.google_redirect_uri}")
+    else:
+        print("google sign-in  off (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)")
+
+    problems = st.validate()
+    warnings = []
+    if st.is_production:
+        if st.llm_provider != "gemini":
+            warnings.append("LLM_PROVIDER is not gemini: answers are quoted from the clause by the offline model")
+        if not st.database_url or st.database_url.startswith("sqlite"):
+            warnings.append("SQLite in production: data is lost on redeploy unless DATA_DIR is on a persistent disk")
+        if not st.admin_email:
+            warnings.append("ADMIN_EMAIL is empty: no one can sign in to the HR portal on a fresh database")
+        elif not st.admin_password and not st.google_enabled:
+            warnings.append("Set ADMIN_PASSWORD or Google sign-in, or the first admin cannot sign in")
+    if getattr(args, "live", False):
+        problems += _live_checks(st)
+    for w in warnings:
+        print(f"WARNING: {w}")
+    for p in problems:
+        print(f"PROBLEM: {p}")
+    if not problems:
+        print("OK" + (" (with warnings)" if warnings else ""))
+    return 1 if problems else 0
+
+
+def _live_checks(st: Settings) -> list[str]:
+    problems = []
+    try:
+        from sqlalchemy import text
+
+        from .db import Database
+
+        Database(st.database_url or f"sqlite:///{(st.data_dir / 'claimsense.db').as_posix()}").engine.connect().execute(text("SELECT 1"))
+        print("live            database reachable")
+    except Exception as e:  # noqa: BLE001
+        problems.append(f"Database not reachable: {type(e).__name__}: {str(e)[:120]}")
+    if st.cache_backend == "redis":
+        try:
+            from .assistant.state import get_kv
+
+            get_kv(st).ping()
+            print("live            redis reachable")
+        except Exception as e:  # noqa: BLE001
+            problems.append(f"Redis not reachable at REDIS_URL: {type(e).__name__}")
+    if st.llm_provider == "gemini" and st.gemini_api_key:
+        import httpx
+
+        for model in sorted({st.model_lite, st.model_strong}):
+            try:
+                # Model lookup: free, and proves both the key and the model name.
+                r = httpx.get(f"https://generativelanguage.googleapis.com/v1beta/models/{model}",
+                              headers={"x-goog-api-key": st.gemini_api_key}, timeout=10)
+                if r.status_code == 200:
+                    print(f"live            gemini model {model} available")
+                elif r.status_code == 404:
+                    problems.append(f"Gemini model '{model}' does not exist; set MODEL_LITE/MODEL_STRONG to a current model")
+                elif r.status_code in (400, 401, 403):
+                    problems.append("GEMINI_API_KEY was rejected by Google")
+                    break
+                else:
+                    problems.append(f"Gemini API answered HTTP {r.status_code} for {model}")
+            except httpx.HTTPError as e:
+                problems.append(f"Gemini API not reachable: {type(e).__name__}")
+                break
+    return problems
+
+
+def main(argv: list[str] | None = None) -> int:
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    ap = argparse.ArgumentParser(prog="python -m claimsense", description="ClaimSense management commands")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("init", help="create tables, the first admin and sample policies").set_defaults(fn=cmd_init)
+    p = sub.add_parser("create-admin", help="add or promote an HR admin and print an activation link")
+    p.add_argument("email")
+    p.add_argument("--name")
+    p.set_defaults(fn=cmd_create_admin)
+    p = sub.add_parser("check", help="pre-flight: show the configuration and find problems")
+    p.add_argument("--live", action="store_true", help="also connect to the database, Redis and the Gemini API")
+    p.set_defaults(fn=cmd_check)
+    args = ap.parse_args(argv)
+    return args.fn(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

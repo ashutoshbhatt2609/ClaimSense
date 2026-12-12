@@ -1,0 +1,225 @@
+"""LLM clients. Gemini over plain REST (no SDK needed). MockLLM is an offline, extractive stand-in for dev and CI."""
+from __future__ import annotations
+
+import json
+import random
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+
+from ..rag.text import est_tokens, sentences, tokens
+
+
+@dataclass
+class LLMResult:
+    answer: str
+    citations: list[str]
+    model: str
+    prompt_tokens: int
+    output_tokens: int
+    calls: list[dict] = field(default_factory=list)
+
+
+def _grade_fit(sentence: str, grade: str | None, params) -> float:
+    if not grade or params is None:
+        return 0.0
+    spans = params.grade_spans(sentence)
+    if not spans:
+        return 0.0
+    return 2.0 if any(grade in s for s in spans) else -3.0
+
+
+def _tier_fit(sentence: str, tier: str | None, params) -> float:
+    if not tier or params is None:
+        return 0.0
+    found = params.tiers_in(sentence)
+    if len(found) != 1:
+        return 0.0
+    return 1.0 if found[0] == tier else -1.0
+
+
+# Asking "what document do I need?" should land on the sentence naming the invoice, receipt or ticket.
+_DOC_Q = {"document", "proof", "paper", "attach", "upload", "invoice", "receipt", "bill", "ticket"}
+_DOC_S = {"invoice", "receipt", "bill", "ticket", "attach", "declaration", "form"}
+
+
+class MockLLM:
+    """Deterministic extractive answerer. Lets the whole pipeline, ledger and eval run with no API key.
+
+    Token counts are estimated from the real prompt, so cost comparisons between levers stay meaningful.
+    """
+
+    name = "mock"
+
+    def __init__(self, latency_ms: float = 0.0):
+        # Load tests can simulate a real model's response time (MOCK_LLM_LATENCY_MS) to measure concurrency.
+        self.latency = latency_ms / 1000.0
+
+    def generate(self, system: str, user: str, model: str, *, question: str, hits, grade, tier,
+                 params=None) -> LLMResult:
+        q = set(tokens(question))
+        if not hits:
+            answer, cites = "The policy does not cover this. Please contact the HR team.", []
+        else:
+            # 1) pick the clause: retrieval rank first, then word overlap with the question
+            def clause_score(rank_hit):
+                rank, h = rank_hit
+                return len(q & set(tokens(h.clause.text))) + max(0.0, 2.0 - 0.7 * rank)
+            _, best = max(enumerate(hits), key=clause_score)
+            clause = best.clause
+            # 2) pick sentences inside it: overlap, plus fit to the employee's grade and city tier
+            # Grade and city fit only lift a sentence that shares a word with the question, unless no sentence
+            # does (a bare follow-up such as "What about L4?"), so "Do I need bills?" finds the bills sentence.
+            sents = sentences(clause.body) or [clause.body]
+            toks = [set(tokens(x)) for x in sents]
+            overlap = [len(q & t) for t in toks]
+            any_overlap = any(overlap)
+            wants_doc = bool(q & _DOC_Q)
+            scored = []
+            for i, x in enumerate(sents):
+                fit = _grade_fit(x, grade, params) + _tier_fit(x, tier, params)
+                if any_overlap and not overlap[i]:
+                    fit = min(fit, 0.0)
+                doc = 2.0 if wants_doc and toks[i] & _DOC_S else 0.0
+                scored.append((overlap[i] + doc + fit + (0.5 if i == 0 else 0), i, x))
+            scored.sort(key=lambda t: (-t[0], t[1]))
+            chosen = [scored[0]] + [x for x in scored[1:2] if x[0] >= scored[0][0] - 2.5]
+            if not any("₹" in x[2] for x in chosen):
+                money = [x for x in scored if "₹" in x[2] and _grade_fit(x[2], grade, params) >= 0 and x not in chosen]
+                money.sort(key=lambda t: (-(_grade_fit(t[2], grade, params) + _tier_fit(t[2], tier, params)), t[1]))
+                chosen += money[:1]
+            answer = " ".join(x[2] for x in sorted(chosen, key=lambda x: x[1]))
+            cites = [clause.id]
+            if grade and clause.grades and grade not in clause.grades:
+                span = params.grade_range_text(clause.grades) if params else f"{clause.grades[0]} to {clause.grades[-1]}"
+                answer = f"You are not eligible at grade {grade}: this applies only to grades {span}. " + answer
+        pt, ot = est_tokens(system + user), est_tokens(answer) + 12
+        if self.latency:
+            time.sleep(self.latency)
+        return LLMResult(answer, cites, model, pt, ot, [{"model": model, "in": pt, "out": ot}])
+
+
+class LLMUnavailable(RuntimeError):
+    """The model could not be used for this turn (busy, failing, or timed out). The pipeline degrades."""
+
+
+class CircuitBreaker:
+    """Stops sending traffic to a failing provider for a while, so requests do not pile up behind timeouts.
+
+    After `threshold` consecutive failures the circuit opens for `cooldown` seconds; then one trial call is let
+    through, and a success closes it again.
+    """
+
+    def __init__(self, threshold: int = 5, cooldown: float = 30.0):
+        self.threshold, self.cooldown = threshold, cooldown
+        self.failures, self.opened_at = 0, 0.0
+        self._lock = threading.Lock()
+
+    def allow(self) -> bool:
+        with self._lock:
+            if self.failures < self.threshold:
+                return True
+            if time.monotonic() - self.opened_at >= self.cooldown:
+                self.opened_at = time.monotonic()        # half-open: one trial call per cooldown window
+                return True
+            return False
+
+    def success(self) -> None:
+        with self._lock:
+            self.failures = 0
+
+    def failure(self) -> None:
+        with self._lock:
+            self.failures += 1
+            if self.failures >= self.threshold:
+                self.opened_at = time.monotonic()
+
+    @property
+    def state(self) -> str:
+        return "open" if self.failures >= self.threshold else "closed"
+
+
+class GeminiLLM:
+    """Gemini over REST with a pooled HTTP/1.1 client (connections and TLS sessions are reused), a cap on
+    concurrent calls per process, short timeouts, and jittered retries that honour Retry-After."""
+
+    name = "gemini"
+    URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+    def __init__(self, api_key: str, max_concurrency: int = 32, timeout: float = 20.0):
+        if not api_key:
+            raise ValueError("GEMINI_API_KEY is not set")
+        import httpx
+
+        self.key = api_key
+        self.http = httpx.Client(timeout=httpx.Timeout(timeout, connect=5.0),
+                                 limits=httpx.Limits(max_connections=max_concurrency, max_keepalive_connections=max_concurrency))
+        self.slots = threading.BoundedSemaphore(max_concurrency)
+
+    def _call(self, system: str, user: str, model: str, max_tokens: int = 300) -> dict:
+        import httpx
+
+        body = {
+            "systemInstruction": {"parts": [{"text": system}]},
+            "contents": [{"role": "user", "parts": [{"text": user}]}],
+            "generationConfig": {"temperature": 0.1, "maxOutputTokens": max_tokens,
+                                 "responseMimeType": "application/json"},
+        }
+        if not self.slots.acquire(timeout=10):          # back-pressure: never queue forever behind a slow provider
+            raise LLMUnavailable("too many model calls in flight")
+        try:
+            delay = 0.8
+            for attempt in range(3):
+                try:
+                    r = self.http.post(self.URL.format(model=model), json=body, headers={"x-goog-api-key": self.key})
+                except httpx.TransportError as e:
+                    if attempt == 2:
+                        raise LLMUnavailable(f"network: {type(e).__name__}") from None
+                else:
+                    if r.status_code == 200:
+                        return r.json()
+                    if r.status_code not in (429, 500, 502, 503, 504) or attempt == 2:
+                        raise LLMUnavailable(f"HTTP {r.status_code}")
+                    retry_after = r.headers.get("retry-after", "")
+                    if retry_after.isdigit():
+                        delay = min(float(retry_after), 8.0)
+                time.sleep(delay + random.uniform(0, delay / 2))
+                delay *= 2
+            raise LLMUnavailable("retries exhausted")
+        finally:
+            self.slots.release()
+
+    @staticmethod
+    def _usage(data: dict, prompt: str, text: str) -> tuple[int, int]:
+        usage = data.get("usageMetadata", {})
+        pt = int(usage.get("promptTokenCount", est_tokens(prompt)))
+        ot = int(usage.get("candidatesTokenCount", est_tokens(text))) + int(usage.get("thoughtsTokenCount", 0))
+        return pt, ot
+
+    def generate(self, system: str, user: str, model: str, **_) -> LLMResult:
+        data = self._call(system, user, model)
+        try:
+            text = data["candidates"][0]["content"]["parts"][0].get("text", "")
+        except (KeyError, IndexError):
+            raise LLMUnavailable("empty or blocked response") from None
+        try:
+            obj = json.loads(text)
+            answer, cites = str(obj.get("answer", "")), [str(c) for c in obj.get("citations", [])]
+        except json.JSONDecodeError:
+            answer, cites = text, re.findall(r"\b[A-Z]{2,8}-[\w.\-]+\b", text)
+        pt, ot = self._usage(data, system + user, text)
+        return LLMResult(answer, cites, model, pt, ot, [{"model": model, "in": pt, "out": ot}])
+
+    def complete(self, system: str, user: str, model: str, max_tokens: int = 1024) -> tuple[str, int, int]:
+        """Raw JSON completion, used for document annotation at upload time."""
+        data = self._call(system, user, model, max_tokens=max_tokens)
+        text = data["candidates"][0]["content"]["parts"][0].get("text", "")
+        pt, ot = self._usage(data, system + user, text)
+        return text, pt, ot
+
+
+def get_llm(settings):
+    if settings.llm_provider == "gemini":
+        return GeminiLLM(settings.gemini_api_key, settings.llm_max_concurrency, settings.llm_timeout)
+    return MockLLM(settings.mock_llm_latency_ms)

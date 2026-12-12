@@ -1,0 +1,19 @@
+# secrets and local state
+.env
+.env.*
+!.env.example
+data/
+backups/
+*.db
+*.db-*
+
+# python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# tooling
+.claude/settings.local.json
+node_modules/

@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Activate your account · ClaimSense</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/css/app.css">
+<script type="module" src="/assets/js/activate.js"></script>
+</head>
+<body class="solo">
+<main class="auth-main">
+  <form class="auth-card" id="activate" novalidate>
+    <div id="brand"></div>
+    <div>
+      <h1 id="title">Activate your account</h1>
+      <p class="muted" id="lead" style="margin-top:6px">Checking your activation link…</p>
+    </div>
+    <div id="error"></div>
+    <div id="fields" class="stack hidden">
+      <div class="field"><label for="email">Work email</label><input class="input" id="email" type="email" autocomplete="username" readonly></div>
+      <div class="field"><label for="pw">Choose a password</label><input class="input" id="pw" type="password" autocomplete="new-password" required></div>
+      <ul class="checklist" id="checks"></ul>
+      <div class="field"><label for="pw2">Confirm password</label><input class="input" id="pw2" type="password" autocomplete="new-password" required></div>
+      <button class="btn primary" type="submit" id="submit" >Activate and sign in</button>
+    </div>
+    <p class="small muted"><a href="/login">Back to sign in</a></p>
+  </form>
+</main>
+</body>
+</html>

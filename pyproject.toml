@@ -1,0 +1,13 @@
+[project]
+name = "claimsense"
+version = "1.0.0"
+description = "Cost-efficient RAG assistant for HR reimbursement policies, with HR admin and employee portals"
+requires-python = ">=3.11"
+readme = "README.md"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = [
+    "ignore:The 'app' shortcut is now deprecated:DeprecationWarning",
+]

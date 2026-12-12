@@ -1,0 +1,25 @@
+/* Pilot results page (add-on). Builds on /assets/css/app.css. */
+.pilot-body { background: var(--bg, #eef0f3); }
+.pilot { max-width: 1120px; margin: 0 auto; padding: 28px 22px 48px; display: flex; flex-direction: column; gap: 18px; }
+.pilot .top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.pilot .top h1 { font-size: 26px; margin: 0; letter-spacing: -.5px; }
+.pilot .top p { margin: 2px 0 0; color: var(--muted); }
+.pilot .top .titles { margin-right: auto; }
+.pilot .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.pilot .rows { display: flex; flex-direction: column; }
+.pilot .row { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line-2); }
+.pilot .row:last-child { border-bottom: 0; }
+.pilot .row b { font-variant-numeric: tabular-nums; font-weight: 550; }
+.pilot .row.total { font-weight: 600; border-top: 1px solid var(--line, #dfe2e7); }
+.pilot .note { color: var(--muted); font-size: 12.5px; margin: 8px 0 0; }
+.pilot .meter { height: 8px; background: var(--line-2, #eceef1); border-radius: 99px; overflow: hidden; margin-top: 6px; }
+.pilot .meter > span { display: block; height: 100%; background: var(--ink, #16181d); border-radius: 99px; }
+.pilot .days { display: flex; align-items: flex-end; gap: 4px; height: 120px; padding-top: 8px; }
+.pilot .days .d { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; min-width: 6px; }
+.pilot .days .q { background: var(--line, #d9dce2); border-radius: 4px 4px 0 0; }
+.pilot .days .a { background: var(--ink, #16181d); border-radius: 4px 4px 0 0; }
+.pilot .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+.pilot .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.pilot .empty { color: var(--muted); padding: 10px 0; }
+@media (max-width: 860px) { .pilot .grid2 { grid-template-columns: 1fr; } }
+@media print { .pilot .no-print { display: none !important; } .pilot { padding: 0; } .card { box-shadow: none; border: 1px solid #ddd; } }

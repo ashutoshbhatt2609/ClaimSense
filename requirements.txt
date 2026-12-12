@@ -1,0 +1,15 @@
+# Runtime. Enough for everything, with local fallbacks for embeddings, reranking and the vector store.
+fastapi>=0.110,<1
+uvicorn[standard]>=0.29
+pydantic>=2.6,<3
+python-multipart>=0.0.9
+sqlalchemy>=2.0.30,<2.1
+psycopg[binary]>=3.1           # Postgres driver (DATABASE_URL=postgresql+psycopg://...)
+argon2-cffi>=21.3
+numpy>=1.26
+scikit-learn>=1.3
+pypdf>=4.0
+python-docx>=1.1
+openpyxl>=3.1
+redis>=5.0
+httpx>=0.27,<1                 # pooled HTTP client for the Gemini API

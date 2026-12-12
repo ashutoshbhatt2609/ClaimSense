@@ -1,0 +1,77 @@
+# Production-style stack: API + Postgres + Redis.  Optional profiles:
+#   docker compose --profile qdrant up -d    adds Qdrant (also set VECTOR_BACKEND=qdrant in .env)
+#   docker compose --profile tls up -d       adds Caddy with automatic HTTPS for DOMAIN
+# Copy .env.example to .env first and fill in POSTGRES_PASSWORD, ADMIN_EMAIL, ADMIN_PASSWORD and PUBLIC_URL.
+name: claimsense
+
+services:
+  api:
+    build:
+      context: .
+      args:
+        FULL: "${FULL_MODELS:-0}"
+    image: claimsense:latest
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://claimsense:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/claimsense
+      CACHE_BACKEND: redis
+      REDIS_URL: redis://redis:6379/0
+      QDRANT_URL: http://qdrant:6333
+      FORWARDED_ALLOW_IPS: "*"          # only Caddy and this machine can reach the port below
+    ports:
+      - "127.0.0.1:${PORT:-8000}:8000"
+    volumes:
+      - appdata:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: claimsense
+      POSTGRES_USER: claimsense
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U claimsense -d claimsense"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    restart: unless-stopped
+
+  qdrant:
+    image: qdrant/qdrant:v1.12.4
+    profiles: ["qdrant"]
+    volumes:
+      - qdrant:/qdrant/storage
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["tls"]
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+    depends_on: [api]
+    restart: unless-stopped
+
+volumes:
+  pgdata: {}
+  appdata: {}
+  qdrant: {}
+  caddy: {}

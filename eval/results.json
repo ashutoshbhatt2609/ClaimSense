@@ -1,0 +1,222 @@
+{
+  "settings": {
+    "llm": "mock",
+    "embedder": "hash-ngrams",
+    "passes": 2
+  },
+  "rows": [
+    {
+      "rung": "Basic RAG",
+      "levers": {
+        "cache": false,
+        "routing": false,
+        "retrieval": false,
+        "trimming": false
+      },
+      "accuracy": 0.9056603773584906,
+      "turns": 106,
+      "conversations": 88,
+      "cost_per_conversation": 0.056420531305821454,
+      "variable_cost_per_conversation": 0.03835208478545531,
+      "llm_cost_per_conversation": 0.0378516,
+      "cache_hit_rate": 0.0,
+      "strong_model_share": 0.9056603773584906,
+      "llm_calls": 96,
+      "prompt_tokens_per_call": 901.7916666666666,
+      "avg_latency_ms": 82.16816603762365,
+      "failures": [
+        {
+          "conv": "cab-clarify",
+          "q": "And if I lose the receipt?",
+          "why": "cited ['AMD-2026-01'], expected one of ['EXP-1.3']",
+          "answer": "From 1 October 2026, the daily cap for cabs to a client site in Tier-1 cities is \u20b91,000, up from \u20b9800. The app invoice must still be attached."
+        },
+        {
+          "conv": "cab-t1",
+          "q": "Can I get reimbursed for a taxi to my client's office?",
+          "why": "cited ['TRV-2.1'], expected one of ['AMD-2026-01']",
+          "answer": "Domestic flights must be booked through the travel desk at least 7 days before travel. Bookings made outside the travel desk are reimbursed only up to the trave"
+        },
+        {
+          "conv": "train-l2",
+          "q": "Which train class am I allowed?",
+          "why": "cited ['EXP-2.2'], expected one of ['TRV-2.2']",
+          "answer": "Traffic fines, alcohol, personal grooming, minibar charges and class upgrades beyond your entitlement are never reimbursed."
+        },
+        {
+          "conv": "payment-repeat",
+          "q": "When will my claim be paid?",
+          "why": "cited ['EXP-1.1'], expected one of ['EXP-1.5']",
+          "answer": "Submit every claim on the HR portal under Expenses, then New claim. Claims older than 30 days are rejected unless the department head approves a late submission"
+        },
+        {
+          "conv": "exclusions",
+          "q": "Will the company pay my traffic fine from a work trip?",
+          "why": "cited ['REL-1.1'], expected one of ['EXP-2.2']",
+          "answer": "When the company transfers an employee to another city, grades L1 to L3 receive a relocation allowance of \u20b950,000 and grades L4 to L5 receive \u20b91,00,000. The com"
+        }
+      ],
+      "index_variable": 100.0,
+      "index_total": 100.0,
+      "quality_held": true
+    },
+    {
+      "rung": "+ Cache",
+      "levers": {
+        "cache": true,
+        "routing": false,
+        "retrieval": false,
+        "trimming": false
+      },
+      "accuracy": 0.9056603773584906,
+      "turns": 106,
+      "conversations": 88,
+      "cost_per_conversation": 0.035269492378547304,
+      "variable_cost_per_conversation": 0.017201045858181156,
+      "llm_cost_per_conversation": 0.0169473,
+      "cache_hit_rate": 0.5,
+      "strong_model_share": 0.4056603773584906,
+      "llm_calls": 43,
+      "prompt_tokens_per_call": 899.2093023255813,
+      "avg_latency_ms": 45.85308113156265,
+      "failures": [
+        {
+          "conv": "cab-clarify",
+          "q": "And if I lose the receipt?",
+          "why": "cited ['AMD-2026-01'], expected one of ['EXP-1.3']",
+          "answer": "From 1 October 2026, the daily cap for cabs to a client site in Tier-1 cities is \u20b91,000, up from \u20b9800. The app invoice must still be attached."
+        },
+        {
+          "conv": "cab-t1",
+          "q": "Can I get reimbursed for a taxi to my client's office?",
+          "why": "cited ['TRV-2.1'], expected one of ['AMD-2026-01']",
+          "answer": "Domestic flights must be booked through the travel desk at least 7 days before travel. Bookings made outside the travel desk are reimbursed only up to the trave"
+        },
+        {
+          "conv": "train-l2",
+          "q": "Which train class am I allowed?",
+          "why": "cited ['EXP-2.2'], expected one of ['TRV-2.2']",
+          "answer": "Traffic fines, alcohol, personal grooming, minibar charges and class upgrades beyond your entitlement are never reimbursed."
+        },
+        {
+          "conv": "payment-repeat",
+          "q": "When will my claim be paid?",
+          "why": "cited ['EXP-1.1'], expected one of ['EXP-1.5']",
+          "answer": "Submit every claim on the HR portal under Expenses, then New claim. Claims older than 30 days are rejected unless the department head approves a late submission"
+        },
+        {
+          "conv": "exclusions",
+          "q": "Will the company pay my traffic fine from a work trip?",
+          "why": "cited ['REL-1.1'], expected one of ['EXP-2.2']",
+          "answer": "When the company transfers an employee to another city, grades L1 to L3 receive a relocation allowance of \u20b950,000 and grades L4 to L5 receive \u20b91,00,000. The com"
+        }
+      ],
+      "index_variable": 44.8503541708494,
+      "index_total": 62.511804767262454,
+      "quality_held": true
+    },
+    {
+      "rung": "+ Routing",
+      "levers": {
+        "cache": true,
+        "routing": true,
+        "retrieval": false,
+        "trimming": false
+      },
+      "accuracy": 0.9056603773584906,
+      "turns": 106,
+      "conversations": 88,
+      "cost_per_conversation": 0.03259771959490935,
+      "variable_cost_per_conversation": 0.014529273074543207,
+      "llm_cost_per_conversation": 0.0142791,
+      "cache_hit_rate": 0.5,
+      "strong_model_share": 0.32075471698113206,
+      "llm_calls": 43,
+      "prompt_tokens_per_call": 899.2093023255813,
+      "avg_latency_ms": 31.313759434028125,
+      "failures": [
+        {
+          "conv": "cab-clarify",
+          "q": "And if I lose the receipt?",
+          "why": "cited ['AMD-2026-01'], expected one of ['EXP-1.3']",
+          "answer": "From 1 October 2026, the daily cap for cabs to a client site in Tier-1 cities is \u20b91,000, up from \u20b9800. The app invoice must still be attached."
+        },
+        {
+          "conv": "cab-t1",
+          "q": "Can I get reimbursed for a taxi to my client's office?",
+          "why": "cited ['TRV-2.1'], expected one of ['AMD-2026-01']",
+          "answer": "Domestic flights must be booked through the travel desk at least 7 days before travel. Bookings made outside the travel desk are reimbursed only up to the trave"
+        },
+        {
+          "conv": "train-l2",
+          "q": "Which train class am I allowed?",
+          "why": "cited ['EXP-2.2'], expected one of ['TRV-2.2']",
+          "answer": "Traffic fines, alcohol, personal grooming, minibar charges and class upgrades beyond your entitlement are never reimbursed."
+        },
+        {
+          "conv": "payment-repeat",
+          "q": "When will my claim be paid?",
+          "why": "cited ['EXP-1.1'], expected one of ['EXP-1.5']",
+          "answer": "Submit every claim on the HR portal under Expenses, then New claim. Claims older than 30 days are rejected unless the department head approves a late submission"
+        },
+        {
+          "conv": "exclusions",
+          "q": "Will the company pay my traffic fine from a work trip?",
+          "why": "cited ['REL-1.1'], expected one of ['EXP-2.2']",
+          "answer": "When the company transfers an employee to another city, grades L1 to L3 receive a relocation allowance of \u20b950,000 and grades L4 to L5 receive \u20b91,00,000. The com"
+        }
+      ],
+      "index_variable": 37.883919885505954,
+      "index_total": 57.7763428320391,
+      "quality_held": true
+    },
+    {
+      "rung": "+ Retrieval",
+      "levers": {
+        "cache": true,
+        "routing": true,
+        "retrieval": true,
+        "trimming": false
+      },
+      "accuracy": 1.0,
+      "turns": 106,
+      "conversations": 88,
+      "cost_per_conversation": 0.022070195348548836,
+      "variable_cost_per_conversation": 0.004001748828182689,
+      "llm_cost_per_conversation": 0.0037444999999999996,
+      "cache_hit_rate": 0.5,
+      "strong_model_share": 0.04716981132075472,
+      "llm_calls": 43,
+      "prompt_tokens_per_call": 445.4651162790698,
+      "avg_latency_ms": 45.41401226413414,
+      "failures": [],
+      "index_variable": 10.434240669232972,
+      "index_total": 39.117312151705384,
+      "quality_held": true
+    },
+    {
+      "rung": "+ Trimming",
+      "levers": {
+        "cache": true,
+        "routing": true,
+        "retrieval": true,
+        "trimming": true
+      },
+      "accuracy": 1.0,
+      "turns": 106,
+      "conversations": 88,
+      "cost_per_conversation": 0.020710561892184152,
+      "variable_cost_per_conversation": 0.002642115371818009,
+      "llm_cost_per_conversation": 0.002392,
+      "cache_hit_rate": 0.5,
+      "strong_model_share": 0.04716981132075472,
+      "llm_calls": 43,
+      "prompt_tokens_per_call": 191.53488372093022,
+      "avg_latency_ms": 33.50610660366002,
+      "failures": [],
+      "index_variable": 6.889104951134255,
+      "index_total": 36.707491781537406,
+      "quality_held": true
+    }
+  ]
+}

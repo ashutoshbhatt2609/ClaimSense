@@ -1,0 +1,280 @@
+import { api, ava, boot, changePassword, clear, h, limitText, loader, longDate, logo, modal, signOut, svg, toast, when, $ } from "./core.js";
+import { askHr, countPill, mountAnnouncements, mountCommunity, watchSummary } from "./community.js";
+
+const state = { user: null, conv: null, home: null, busy: false, view: null, community: null, summary: null };
+const VIEWS = [["assistant", "Assistant", "bot"], ["news", "Announcements", "megaphone"], ["community", "Community", "hash"]];
+const log = $("#log"), input = $("#q");
+
+function setupChrome() {
+  $("#brand").append(logo());
+  $("#today").append(svg("sun"), longDate());
+  $("#new-chat").append(svg("plus"), "New conversation");
+  $("#send").append(svg("send"));
+  $("#toggle-convs").append(svg("menu"));
+  $("#toggle-panel").prepend(svg("wallet"));
+  $("#admin-link").prepend(svg("settings"));
+  const ws = $("#workspace");
+  // the list button opens the conversation list in the assistant, and the channel list in Community
+  const listWs = () => (state.view === "community" ? $("#view-community") : ws);
+  $("#toggle-convs").onclick = (e) => { e.stopPropagation(); const w = listWs(); w.classList.remove("show-panel"); w.classList.toggle("show-convs"); };
+  $("#toggle-panel").onclick = (e) => { e.stopPropagation(); ws.classList.remove("show-convs"); ws.classList.toggle("show-panel"); };
+  const views = $("#views");
+  for (const [id, label, icon] of VIEWS) {
+    views.append(h("button", { type: "button", "data-view": id, "aria-label": label, title: label, onclick: () => go(id) },
+      svg(icon), h("span", { class: "lbl" }, label), h("span", { class: "n" })));
+  }
+  // slide-out panels on small screens close on Esc or a tap outside them
+  const closePanels = () => document.querySelectorAll(".workspace").forEach((w) => w.classList.remove("show-convs", "show-panel"));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closePanels(); pop.classList.add("hidden"); } });
+  document.addEventListener("click", (e) => { if (!e.target.closest(".convs, .panel, .overlay")) closePanels(); });
+  if (state.user.role === "admin") $("#admin-link").classList.remove("hidden");
+  const u = state.user;
+  const pop = h("div", { class: "menu-pop hidden" },
+    h("div", { class: "head" }, h("b", {}, u.name), h("div", { class: "small muted" }, u.email)),
+    u.has_password ? h("button", { onclick: () => { pop.classList.add("hidden"); changePassword(); } }, svg("key"), "Change password")
+      : h("div", { class: "small muted", style: { padding: "8px 12px" } }, "You sign in with Google"),
+    h("button", { onclick: signOut }, svg("logout"), "Sign out"));
+  const btn = h("button", { class: "btn", "aria-haspopup": "menu", "aria-label": `Account: ${u.name}`, onclick: (e) => { e.stopPropagation(); pop.classList.toggle("hidden"); } },
+    ava(u.name, "sm"), h("span", {}, u.name.split(" ")[0]), svg("updown"));
+  document.addEventListener("click", () => pop.classList.add("hidden"));
+  $("#menu").append(btn, pop);
+}
+
+// ---------------------------------------------------------------- conversations
+async function loadConversations() {
+  const list = clear($("#conv-list"));
+  const convs = await api.get("/api/conversations");
+  if (!convs.length) { list.append(h("p", { class: "small muted", style: { padding: "8px 10px" } }, "Your conversations will appear here.")); return; }
+  list.append(h("h3", { style: { padding: "6px 10px" } }, "Recent"));
+  for (const c of convs) {
+    list.append(h("div", { class: `conv ${c.id === state.conv ? "active" : ""}`, role: "button", tabindex: "0", title: c.title,
+      onclick: () => openConversation(c.id), onkeydown: (e) => { if (e.key === "Enter") openConversation(c.id); } },
+      h("span", { class: "t" }, c.title), h("span", { class: "small muted" }, when(c.updated_at)),
+      h("button", { class: "x", "aria-label": "Delete conversation", onclick: (e) => { e.stopPropagation(); deleteConversation(c.id); } }, svg("trash"))));
+  }
+}
+
+async function openConversation(id) {
+  state.conv = id;
+  $("#workspace").classList.remove("show-convs");
+  const conv = await api.get(`/api/conversations/${id}`);
+  clear(log);
+  let question = "";
+  for (const m of conv.messages) {
+    if (m.role === "user") { addUser(m.content, m.redacted); question = m.content; }
+    else addBot({ answer: m.content, type: m.type, citations: m.citations, message_id: m.id, feedback: m.feedback, question });
+  }
+  loadConversations();
+  input.focus();
+}
+
+async function deleteConversation(id) {
+  await api.del(`/api/conversations/${id}`);
+  if (state.conv === id) newConversation();
+  loadConversations();
+  toast("Conversation deleted");
+}
+
+function newConversation() {
+  state.conv = null;
+  $("#workspace").classList.remove("show-convs");
+  renderWelcome();
+  loadConversations();
+  input.focus();
+}
+
+// ---------------------------------------------------------------- messages
+function renderWelcome() {
+  clear(log);
+  const first = state.user.name.split(" ")[0];
+  log.append(h("div", { class: "welcome" }, logo(),
+    h("h1", {}, `Hi ${first}, what would you like to know?`),
+    h("p", {}, "Ask about reimbursement limits, what you can claim, documents you need or how the claim process works. Answers are tailored to your grade and city."),
+    h("div", { class: "chips", style: { justifyContent: "center" } },
+      (state.home?.suggestions || []).map((s) => h("button", { class: "chip", onclick: () => send(s) }, s)))));
+}
+
+function addUser(text, redacted = []) {
+  log.querySelector(".welcome")?.remove();
+  const m = h("div", { class: "msg me" }, h("div", { class: "bubble" }, text));
+  if (redacted?.length) m.append(h("div", { class: "meta" }, `Removed before processing: ${[...new Set(redacted)].join(", ")}`));
+  log.append(m);
+  log.scrollTop = log.scrollHeight;
+  return m;
+}
+
+// "Ask HR": send the question and the assistant's reply to the employee's private HR desk thread.
+function askHrButton(r) {
+  return h("button", { class: "cite ask-hr", title: "Send this question to the HR team", onclick: async (e) => {
+    const btn = e.currentTarget;
+    const res = await askHr({ messageId: r.message_id, question: r.question });
+    if (!res) return;
+    btn.disabled = true;
+    clear(btn).append(svg("check"), "Sent to HR");
+    toast("Sent to HR. Their reply will appear under Community, in your HR desk.", "ok");
+    state.summary?.refresh();
+  } }, svg("lifebuoy"), "Ask HR");
+}
+
+function addBot(r) {
+  const meta = h("div", { class: "meta" });
+  for (const c of r.citations || []) {
+    meta.append(h("button", { class: "cite", title: `${c.title}${c.document ? " · " + c.document : ""}`, onclick: () => showClause(c.id) },
+      svg("quote"), `${c.id} · ${c.title}`));
+  }
+  if (r.message_id && r.type === "answer") {
+    const fb = h("span", { class: "fb" });
+    const mk = (val, icon, label) => h("button", { class: r.feedback === (val ? 1 : -1) ? "on" : "", "aria-label": label, title: label,
+      onclick: async (e) => {
+        await api.post(`/api/messages/${r.message_id}/feedback`, { helpful: val });
+        fb.querySelectorAll("button").forEach((b) => b.classList.remove("on"));
+        e.currentTarget.classList.add("on");
+        toast("Thanks for the feedback");
+        if (!val && !meta.querySelector(".ask-hr")) meta.append(askHrButton(r));   // not helpful: offer a human
+      } }, svg(icon));
+    fb.append(mk(true, "up", "Helpful"), mk(false, "thumbdown", "Not helpful"));
+    meta.append(fb);
+  }
+  if (r.message_id && (r.type === "refuse" || r.type === "fallback")) meta.append(askHrButton(r));
+  log.append(h("div", { class: `msg bot ${r.type || "answer"}` }, h("div", { class: "bubble" }, r.answer), meta));
+  log.scrollTop = log.scrollHeight;
+}
+
+async function showClause(id) {
+  const c = await api.get(`/api/clauses/${encodeURIComponent(id)}`);
+  modal({ title: `${c.id} · ${c.title}`, wide: true, body: [
+    h("div", { class: "row wrap" }, h("span", { class: "badge brand" }, c.document || c.policy),
+      h("span", { class: "badge" }, `Grades ${c.grades}`), h("span", { class: "badge" }, c.tiers.join(", ")),
+      c.effective_from ? h("span", { class: "badge info" }, `Effective ${c.effective_from}`) : null,
+      c.supersedes?.length ? h("span", { class: "badge warn" }, `Replaces ${c.supersedes.join(", ")}`) : null),
+    h("p", { style: { lineHeight: "1.65" } }, c.body)],
+    actions: [{ label: "Close", value: true }] });
+}
+
+async function send(text) {
+  const q = (text ?? input.value).trim();
+  if (!q || state.busy) return;
+  state.busy = true;
+  $("#send").disabled = true;
+  input.value = ""; autosize();
+  const mine = addUser(q);
+  const typing = h("div", { class: "msg bot" }, h("div", { class: "bubble typing", "aria-label": "Assistant is typing" }, h("i"), h("i"), h("i")));
+  log.append(typing);
+  log.scrollTop = log.scrollHeight;
+  try {
+    const r = await api.post("/api/chat", { message: q, conversation_id: state.conv });
+    typing.remove();
+    if (r.redacted?.length) {                // show exactly what was processed and stored
+      mine.querySelector(".bubble").textContent = r.question;
+      mine.append(h("div", { class: "meta" }, `Removed before processing: ${[...new Set(r.redacted)].join(", ")}`));
+    }
+    const isNew = !state.conv;
+    state.conv = r.conversation_id;
+    addBot(r);
+    if (isNew) loadConversations();
+  } catch (e) {
+    typing.remove();
+    addBot({ answer: e.message, type: "fallback" });
+  } finally {
+    state.busy = false;
+    $("#send").disabled = false;
+    input.focus();
+  }
+}
+
+function autosize() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 160) + "px"; }
+
+// ---------------------------------------------------------------- profile + entitlements
+async function renderPanel() {
+  const panel = clear($("#panel"));
+  const u = state.user;
+  panel.append(h("div", { class: "card stack", style: { gap: "10px" } },
+    h("div", { class: "profile-top" }, ava(u.name, "lg"), h("div", { style: { flex: 1, minWidth: 0 } }, h("b", {}, u.name), h("span", {}, u.department || "Employee")),
+      h("span", { class: "badge plain" }, "Managed by HR")),
+    h("div", { class: "profile-card" },
+      h("div", {}, h("span", {}, "Grade"), h("b", {}, u.grade || "Not set")),
+      h("div", {}, h("span", {}, "City"), h("b", {}, u.city || "Not set")),
+      h("div", {}, h("span", {}, "City tier"), h("b", {}, u.tier || "–")),
+      h("div", {}, h("span", {}, "Employee code"), h("b", {}, u.employee_code || "–"))),
+    !u.grade || !u.city ? h("div", { class: "alert warn" }, "Your grade or city is missing, so the assistant may ask for it. Ask HR to update your record.") : null));
+  const ent = await api.get("/api/entitlements");
+  clear($("#kb-badge")).append(h("span", { class: "badge ok", title: "Published policy version" }, `Policy version ${ent.kb_version}`));
+  const box = h("div", { class: "card stack", style: { gap: "10px" } },
+    h("div", { class: "row" }, h("h3", {}, "Your entitlements"), h("span", { class: "spacer" }),
+      h("span", { class: "badge accent plain" }, `${ent.groups.reduce((n, g) => n + g.items.filter((i) => i.eligible).length, 0)} limits`)),
+    h("p", { class: "small muted" }, "Limits that apply to you, read from the published policies. Select one to see the clause."));
+  if (!ent.groups.length) box.append(h("div", { class: "empty" }, "No limits found for your profile yet."));
+  for (const g of ent.groups) {
+    box.append(h("div", { class: "ent-group" }, h("div", {}, g.label),
+      g.items.map((it) => h("div", { class: `ent-item ${it.eligible ? "" : "no"}`, role: "button", tabindex: "0", style: { cursor: "pointer" },
+        title: it.text, onclick: () => showClause(it.clause), onkeydown: (e) => { if (e.key === "Enter") showClause(it.clause); } },
+        h("span", { class: "amt" }, limitText(it)),
+        h("span", { class: "what" }, it.eligible ? [it.title, it.tier ? ` · ${it.tier}` : ""].join("") : "Not available at your grade"),
+        h("span", { class: "mono muted" }, it.clause)))));
+  }
+  panel.append(box);
+}
+
+// ---------------------------------------------------------------- sections: assistant, announcements, community
+const viewFromHash = () => ({ "#news": "news", "#community": "community" })[location.hash] || "assistant";
+
+function go(id) {
+  if (id === "assistant") {
+    if (location.hash) history.pushState(null, "", location.pathname);
+    showView("assistant");
+  } else if (location.hash !== `#${id}`) location.hash = id;
+  else showView(id, true);
+}
+
+async function showView(id, force = false) {
+  if (state.view === id && !force) return;
+  state.view = id;
+  document.querySelectorAll("#views button").forEach((b) => {
+    b.classList.toggle("on", b.dataset.view === id);
+    b.setAttribute("aria-current", b.dataset.view === id ? "page" : "false");
+  });
+  $("#workspace").classList.toggle("hidden", id !== "assistant");
+  $("#view-news").classList.toggle("hidden", id !== "news");
+  $("#view-community").classList.toggle("hidden", id !== "community");
+  $("#toggle-panel").classList.toggle("hidden", id !== "assistant");
+  $("#toggle-convs").classList.toggle("hidden", id === "news");
+  document.querySelectorAll(".workspace").forEach((w) => w.classList.remove("show-convs", "show-panel"));
+  const refresh = () => state.summary?.refresh();
+  if (id === "news") {
+    const box = clear($("#view-news"));
+    box.append(loader());
+    try { await mountAnnouncements(box, { onChange: refresh }); }
+    catch (e) { clear(box).append(h("div", { class: "alert bad", role: "alert" }, e.message)); }
+  } else if (id === "community") {
+    state.community ??= mountCommunity($("#view-community"), { user: state.user, admin: state.user.role === "admin", onChange: refresh });
+  } else {
+    input.focus();
+  }
+}
+
+function setCounts(s) {
+  const n = { news: s.announcements, community: s.channels + s.helpdesk };
+  for (const [id, label] of VIEWS) {
+    const b = document.querySelector(`#views button[data-view="${id}"]`);
+    clear(b.querySelector(".n")).append(countPill(n[id]) || "");
+    b.setAttribute("aria-label", n[id] ? `${label}, ${n[id]} new` : label);
+  }
+}
+
+// ---------------------------------------------------------------- start
+(async () => {
+  state.user = await boot();
+  setupChrome();
+  state.home = await api.get("/api/home");
+  renderWelcome();
+  loadConversations();
+  renderPanel();
+  $("#new-chat").onclick = newConversation;
+  $("#composer").addEventListener("submit", (e) => { e.preventDefault(); send(); });
+  input.addEventListener("input", autosize);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });
+  state.summary = watchSummary(setCounts);
+  window.addEventListener("hashchange", () => showView(viewFromHash()));
+  window.addEventListener("popstate", () => showView(viewFromHash()));
+  showView(viewFromHash());
+})();

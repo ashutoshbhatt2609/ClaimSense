@@ -1,0 +1,3 @@
+# Optional: Qdrant client and local neural models (bge-small embeddings, MiniLM cross-encoder). Adds ~2 GB (PyTorch).
+qdrant-client>=1.10
+sentence-transformers>=3.0
