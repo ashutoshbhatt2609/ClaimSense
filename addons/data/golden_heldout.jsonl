@@ -1,0 +1,13 @@
+{"id": "o-uber-mysuru", "profile": {"grade": "L4", "city": "Mysuru"}, "turns": [{"q": "How much Uber fare to a customer location will be paid back per day?", "type": "answer", "clauses": ["TRV-1.1"], "must": ["500"]}]}
+{"id": "o-scooter", "profile": {"grade": "L1", "city": "Pune"}, "turns": [{"q": "I rode my scooter to a vendor meeting. What can I claim per kilometre?", "type": "answer", "clauses": ["TRV-1.2"], "must": ["5"]}]}
+{"id": "o-office-bus", "profile": {"grade": "L2", "city": "Delhi"}, "turns": [{"q": "Will the company pay my bus fare from home to the office every day?", "type": "answer", "clauses": ["TRV-1.3"], "must": ["not reimbursable"]}]}
+{"id": "o-stay-l2-t1", "profile": {"grade": "L2", "city": "Mumbai"}, "turns": [{"q": "What's the most I can spend on a room for one night?", "type": "answer", "clauses": ["TRV-3.1"], "must": ["3,500"]}]}
+{"id": "o-meals-l1", "profile": {"grade": "L1", "city": "Bengaluru"}, "turns": [{"q": "How much do I get daily for food on a work trip?", "type": "answer", "clauses": ["TRV-3.2"], "must": ["900"]}]}
+{"id": "o-bill-photo", "profile": {"grade": "L2", "city": "Pune"}, "turns": [{"q": "Is a photo of my bill fine or do I need the original?", "type": "answer", "clauses": ["EXP-1.2"], "must": ["readable"]}]}
+{"id": "o-salary-date", "profile": {"grade": "L3", "city": "Pune"}, "turns": [{"q": "My claim got approved on the 25th. Which salary will it come with?", "type": "answer", "clauses": ["EXP-1.5"], "must": ["next month"]}]}
+{"id": "o-postpaid-l3", "profile": {"grade": "L3", "city": "Pune"}, "turns": [{"q": "Does the company cover my postpaid phone plan?", "type": "answer", "clauses": ["EXP-3.2"], "must": ["1,000"]}]}
+{"id": "o-course-cap", "profile": {"grade": "L2", "city": "Pune"}, "turns": [{"q": "What's the yearly limit for paid online courses?", "type": "answer", "clauses": ["EXP-3.3"], "must": ["20,000"]}]}
+{"id": "o-remote-days", "profile": {"grade": "L2", "city": "Pune"}, "turns": [{"q": "How often am I allowed to work remotely each week?", "type": "answer", "clauses": ["LV-1.3"], "must": ["2 days"]}]}
+{"id": "o-checkup-age", "profile": {"grade": "L2", "city": "Pune"}, "turns": [{"q": "From what age can I claim a yearly medical check-up?", "type": "answer", "clauses": ["MED-1.2"], "must": ["35"]}]}
+{"id": "o-leave-convo", "profile": {"grade": "L2", "city": "Pune"}, "turns": [{"q": "How much paid leave do I earn every month?", "type": "answer", "clauses": ["LV-1.1"], "must": ["1.5 days"]}, {"q": "And how many days roll over?", "type": "answer", "clauses": ["LV-1.1"], "must": ["30"]}]}
+{"id": "o-off-parking", "profile": {"grade": "L2", "city": "Pune"}, "turns": [{"q": "Can I get a reserved parking spot?", "type": "refuse"}]}

@@ -1,0 +1,11 @@
+{"id": "p-hotel-14", "profile": {"grade": "PL14"}, "turns": [{"q": "What is the hotel accommodation limit per day on tour?", "type": "answer", "topic": "Hotel accommodation", "must": ["7,500"]}]}
+{"id": "p-hotel-10", "profile": {"grade": "PL10"}, "turns": [{"q": "How much can I claim for a hotel per day on tour?", "type": "answer", "topic": "Hotel accommodation", "must": ["2,250"]}]}
+{"id": "p-hotel-7", "profile": {"grade": "PL7"}, "turns": [{"q": "What is my lodging ceiling on official tour?", "type": "answer", "topic": "Hotel accommodation", "must": ["750"]}]}
+{"id": "p-hotel-clarify", "profile": {}, "turns": [{"q": "What is the hotel accommodation limit per day on tour?", "type": "clarify"}, {"q": "I am in pay level 12", "type": "answer", "topic": "Hotel accommodation", "must": ["4,500"]}]}
+{"id": "p-food-13", "profile": {"grade": "PL13"}, "turns": [{"q": "What is the daily limit for food bills on tour?", "type": "answer", "topic": "Food bills", "must": ["1,000"]}]}
+{"id": "p-food-5", "profile": {"grade": "PL5"}, "turns": [{"q": "How much can I claim for food per day while on tour?", "type": "answer", "topic": "Food bills", "must": ["500"]}]}
+{"id": "p-taxi-11", "profile": {"grade": "PL11"}, "turns": [{"q": "Can I claim taxi charges for travel within the city on tour?", "type": "answer", "topic": "Travel within the city", "must": ["50 km"]}]}
+{"id": "p-taxi-8", "profile": {"grade": "PL8"}, "turns": [{"q": "Is an AC taxi reimbursed for local travel on tour?", "type": "answer", "topic": "Travel within the city", "must": ["non-AC"]}]}
+{"id": "p-air-14", "profile": {"grade": "PL14"}, "turns": [{"q": "Which class can I fly on an official journey?", "type": "answer", "topic": "journeys by air and train", "must": ["Business"]}]}
+{"id": "p-air-12", "profile": {"grade": "PL12"}, "turns": [{"q": "What air travel class am I entitled to?", "type": "answer", "topic": "journeys by air and train", "must": ["Economy"]}]}
+{"id": "p-off-pension", "profile": {"grade": "PL10"}, "turns": [{"q": "How is my pension calculated?", "type": "refuse"}]}

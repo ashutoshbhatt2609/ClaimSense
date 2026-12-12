@@ -1,0 +1,16 @@
+{"id": "x-mileage-cap", "profile": {"grade": "L2", "city": "Pune"}, "turns": [{"q": "Is there a daily limit on mileage claims?", "type": "answer", "clauses": ["TRV-1.2"], "must": ["60 km"]}]}
+{"id": "x-train-l4", "profile": {"grade": "L4", "city": "Delhi"}, "turns": [{"q": "Can I book 2AC on the train?", "type": "answer", "clauses": ["TRV-2.2"], "must": ["2AC"]}]}
+{"id": "x-hotel-l5-t2", "profile": {"grade": "L5", "city": "Mysuru"}, "turns": [{"q": "What is my hotel limit per night?", "type": "answer", "clauses": ["TRV-3.1"], "must": ["5,500"]}]}
+{"id": "x-perdiem-l3-t1", "profile": {"grade": "L3", "city": "Chennai"}, "turns": [{"q": "What per diem do I get on outstation travel?", "type": "answer", "clauses": ["TRV-3.2"], "must": ["1,500"]}]}
+{"id": "x-laundry-long", "profile": {"grade": "L2", "city": "Pune"}, "turns": [{"q": "How much laundry can I claim on a 5 night trip?", "type": "answer", "clauses": ["TRV-3.3"], "must": ["300"]}]}
+{"id": "x-sick-days", "profile": {"grade": "L2", "city": "Pune"}, "turns": [{"q": "How many sick leaves do I get in a year?", "type": "answer", "clauses": ["LV-1.2"], "must": ["12 days"]}]}
+{"id": "x-insurance-cover", "profile": {"grade": "L2", "city": "Pune"}, "turns": [{"q": "How much is the health insurance cover?", "type": "answer", "clauses": ["MED-1.1"], "must": ["5,00,000"]}]}
+{"id": "x-relocation-l2", "profile": {"grade": "L2", "city": "Pune"}, "turns": [{"q": "What relocation allowance do I get on transfer?", "type": "answer", "clauses": ["REL-1.1"], "must": ["50,000"]}, {"q": "Does the company pay for a hotel in the new city?", "type": "answer", "clauses": ["REL-1.1"], "must": ["7 nights"]}]}
+{"id": "x-flight-self", "profile": {"grade": "L3", "city": "Mumbai"}, "turns": [{"q": "Can I book my flight myself instead of the travel desk?", "type": "answer", "clauses": ["TRV-2.1"], "must": ["travel desk"]}]}
+{"id": "x-alcohol", "profile": {"grade": "L5", "city": "Delhi"}, "turns": [{"q": "Is alcohol covered when I entertain a client?", "type": "answer", "clauses": ["EXP-2.1", "EXP-2.2"], "must": ["alcohol"]}]}
+{"id": "x-city-tier", "profile": {"grade": "L2", "city": "Pune"}, "turns": [{"q": "Which cities count as Tier-1?", "type": "answer", "clauses": ["TRV-0.1"], "must": ["Pune"]}]}
+{"id": "x-late-claim", "profile": {"grade": "L2", "city": "Pune"}, "turns": [{"q": "My expense is 40 days old. Can I still submit the claim?", "type": "answer", "clauses": ["EXP-1.1"], "must": ["department head"]}]}
+{"id": "x-perdiem-clarify", "profile": {}, "turns": [{"q": "What per diem do I get on outstation travel?", "type": "clarify"}, {"q": "Chennai, L3", "type": "answer", "clauses": ["TRV-3.2"], "must": ["1,500"]}, {"q": "And what is the hotel cap there?", "type": "answer", "clauses": ["TRV-3.1"], "must": ["5,000"]}]}
+{"id": "x-approval-small", "profile": {"grade": "L2", "city": "Pune"}, "turns": [{"q": "Who approves a claim of 10,000 rupees?", "type": "answer", "clauses": ["EXP-1.4"], "must": ["manager"]}]}
+{"id": "x-off-advance", "profile": {"grade": "L2", "city": "Pune"}, "turns": [{"q": "Can I get a salary advance for my wedding?", "type": "refuse"}]}
+{"id": "x-off-canteen", "profile": {"grade": "L2", "city": "Pune"}, "turns": [{"q": "What is on the canteen menu today?", "type": "refuse"}]}
