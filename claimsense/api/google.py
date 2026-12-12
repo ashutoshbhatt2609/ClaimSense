@@ -1,7 +1,8 @@
 """Sign in with Google (OpenID Connect, authorization code flow with PKCE).
 
-Only people HR has already added can sign in: Google proves who they are, and their HR record (role, grade, city)
-decides what they can see. Nobody gets an account just by having a Google login.
+Only people HR has added can sign in: Google proves who they are, and their HR record (role, grade, city)
+decides what they can see. Nobody gets an account just by having a Google login: someone without one is offered a
+request form, and HR approves or rejects it (see access.py).
 
 Checks on every sign-in:
   * `state` is single use, expires after 10 minutes, and must match an HttpOnly cookie set in the same browser
@@ -33,6 +34,7 @@ from .. import audit
 from ..db import utcnow
 from ..models import OAuthState, User
 from ..security import new_token, token_hash
+from .access import start_request
 from .auth import _start_session
 from .deps import client_ip, get_db, services
 
@@ -151,7 +153,7 @@ def callback(request: Request, code: str | None = None, state: str | None = None
     s.delete(row)                                       # single use, whatever happens next
     s.commit()
     try:
-        sub, email, _name = check_claims(st, exchange_code(st, code, verifier), nonce)
+        sub, email, gname = check_claims(st, exchange_code(st, code, verifier), nonce)
     except GoogleError as e:
         audit.record(s, "auth.google_failed", None, None, {"reason": str(e)}, ip=ip)
         s.commit()
@@ -162,8 +164,14 @@ def callback(request: Request, code: str | None = None, state: str | None = None
         user = s.scalars(select(User).where(User.email == email)).first()
         if user is not None and user.google_sub and user.google_sub != sub:
             user = None                                 # that HR record is already linked to another Google account
-    if user is None or not user.is_active:
+    if user is None:                                    # no account: offer to ask HR for one
         audit.record(s, "auth.google_no_account", None, email[:120], ip=ip)
+        response = start_request(request, s, email, sub, gname)
+        response.delete_cookie(STATE_COOKIE, path="/api/auth/google")
+        s.commit()
+        return response
+    if not user.is_active:
+        audit.record(s, "auth.google_no_account", None, email[:120], {"deactivated": True}, ip=ip)
         s.commit()
         return _fail("no_account")
     first_link = user.google_sub is None

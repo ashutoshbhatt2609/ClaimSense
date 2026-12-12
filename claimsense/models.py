@@ -314,3 +314,30 @@ class ChannelRead(Base):
     channel_id: Mapped[int] = mapped_column(ForeignKey("channels.id", ondelete="CASCADE"), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     last_read_id: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class AccessRequest(Base):
+    """Someone signed in with Google but has no ClaimSense account yet, and asks HR to let them in.
+
+    Google has verified `email` and `sub`; the person adds their name and the email of their HR contact. HR then
+    approves (which creates the account, already linked to that Google login) or rejects. A request starts as a
+    "draft" bound to the browser by a short-lived cookie, so nobody can file a request for an email they don't own.
+    """
+    __tablename__ = "access_requests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(254), index=True)
+    google_sub: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(120), default="")
+    hr_email: Mapped[str | None] = mapped_column(String(254), nullable=True, index=True)
+    department: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="draft", index=True)   # draft | pending | approved | rejected
+    token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    decision_note: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)

@@ -61,13 +61,14 @@ def test_known_employee_signs_in_and_account_is_linked(gclient):
     assert r.headers["location"] == "/login?error=expired"
 
 
-def test_unknown_person_is_refused(gclient):
+def test_unknown_person_is_not_signed_in_but_can_request_access(gclient):
     c, seen = gclient
     state, nonce = start(c)
     seen["claims"] = claims(nonce, email="stranger@gmail.com", sub="g-999")
     r = c.get(f"/api/auth/google/callback?code=abc&state={state}", follow_redirects=False)
-    assert r.headers["location"] == "/login?error=no_account"
+    assert r.headers["location"] == "/request-access"
     assert c.get("/api/auth/me").status_code == 401
+    assert c.get("/api/access/me").json()["email"] == "stranger@gmail.com"
 
 
 @pytest.mark.parametrize("bad", [{"email_verified": False}, {"nonce": "other"}, {"aud": "someone-else"},

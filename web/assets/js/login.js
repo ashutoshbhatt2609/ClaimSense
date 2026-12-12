@@ -1,7 +1,7 @@
 import { api, errorBox, h, GOOGLE_G, $ } from "./core.js";
 
 const ERRORS = {
-  no_account: "There is no ClaimSense account for that Google address. Ask HR to add you, using the same email.",
+  no_account: "That Google account can't sign in to ClaimSense right now. Contact your HR team.",
   domain_not_allowed: "Use your work Google account. Personal Google accounts can't sign in here.",
   email_unverified: "Google hasn't verified that email address, so it can't be used to sign in.",
   cancelled: "Google sign-in was cancelled.",
@@ -27,6 +27,7 @@ api.get("/api/auth/providers").then((p) => {
   const href = `/api/auth/google/start${safeNext ? `?next=${encodeURIComponent(safeNext)}` : ""}`;
   $("#sso").append(
     h("a", { class: "btn google", href }, h("span", { class: "g", html: GOOGLE_G }), "Continue with Google"),
+    h("p", { class: "small muted", style: { margin: "-4px 0 0" } }, "No account yet? Continue with Google and send your HR team a request."),
     h("div", { class: "divider" }, h("span", {}, "or use your password")));
   $("#sso").classList.remove("hidden");
 }).catch(() => {});

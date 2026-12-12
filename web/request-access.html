@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Request access · ClaimSense</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/css/app.css">
+<script type="module" src="/assets/js/request-access.js"></script>
+</head>
+<body class="solo">
+<main class="auth-main">
+  <form class="auth-card" id="req" novalidate>
+    <div id="brand"></div>
+    <div>
+      <h1 id="title">Request access</h1>
+      <p class="muted" id="lead" style="margin-top:6px">Checking your Google sign-in…</p>
+    </div>
+    <div id="error"></div>
+    <div id="status"></div>
+    <div id="fields" class="stack hidden">
+      <div class="field"><label for="email">Your Google email</label><input class="input" id="email" type="email" readonly></div>
+      <div class="field"><label for="name">Full name</label><input class="input" id="name" autocomplete="name" maxlength="120" required></div>
+      <div class="field"><label for="hr">Your HR contact's email</label><input class="input" id="hr" type="email" autocomplete="off" maxlength="254" required>
+        <small class="muted">The HR person who should approve you. They will see your request when they sign in.</small></div>
+      <div class="field"><label for="dept">Department <span class="muted">(optional)</span></label><input class="input" id="dept" maxlength="80"></div>
+      <div class="field"><label for="note">Note for HR <span class="muted">(optional)</span></label><textarea class="input" id="note" rows="3" maxlength="500" placeholder="For example your employee code, grade or base city"></textarea></div>
+      <button class="btn primary" type="submit" id="submit">Send request to HR</button>
+    </div>
+    <p class="small muted"><a href="/login">Back to sign in</a></p>
+  </form>
+</main>
+</body>
+</html>

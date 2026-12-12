@@ -51,6 +51,17 @@ function shell() {
       if (n) link?.append(countPill(n, label));
     }
   });
+  refreshRequestCount();
+  setInterval(refreshRequestCount, 60000);
+}
+
+async function refreshRequestCount() {
+  try {
+    const c = await api.get("/api/admin/access-requests/count");
+    const link = $('#nav a[data-route="employees"]');
+    link?.querySelector(".pill-count")?.remove();
+    if (c.pending) link?.append(countPill(c.pending, "access requests waiting"));
+  } catch { /* the badge is optional */ }
 }
 
 // policy files in the sidebar, after the reference's "Materials" list
@@ -497,7 +508,8 @@ async function parameters(page) {
 
 // ================================================================ employees
 async function employees(page) {
-  const [users, params] = await Promise.all([api.get("/api/admin/users"), api.get("/api/admin/parameters")]);
+  const [users, params, requests] = await Promise.all([api.get("/api/admin/users"), api.get("/api/admin/parameters"),
+    api.get("/api/admin/access-requests").catch(() => [])]);
   const grades = params.effective.grades, cities = Object.keys(params.effective.cities);
   const q = h("input", { class: "input", type: "search", placeholder: "Search name, email, code", style: { maxWidth: "280px" }, oninput: () => drawRows() });
   const fileInput = h("input", { type: "file", class: "sr-only", accept: ".csv,.xlsx", onchange: (e) => importFile(e.target.files[0]) });
@@ -505,6 +517,7 @@ async function employees(page) {
   page.append(header("Employees", "Each employee's grade and city decide which limits apply to them. Invite people one by one or import your HR roster.",
     h("button", { class: "btn", onclick: () => fileInput.click() }, svg("upload"), "Import CSV / Excel"), fileInput,
     h("button", { class: "btn primary", onclick: () => editUser(null) }, svg("plus"), "Add employee")));
+  if (requests.length) page.append(requestsCard());
   page.append(h("div", { class: "toolbar" }, q, h("span", { class: "small muted" }, `${users.length} accounts`)));
   page.append(h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", { class: "table" },
     h("thead", {}, h("tr", {}, ["Name", "Grade", "City", "Department", "Role", "Status", "Last sign-in", ""].map((x) => h("th", {}, x)))), tbody))));
@@ -560,6 +573,57 @@ async function employees(page) {
     const res = await modal({ title: u ? `Edit ${u.name}` : "Add employee", body, actions, wide: true });
     if (res?.invite_link) showLink(res.user.email, res.invite_link);
     if (res) route();
+  }
+
+  function requestsCard() {
+    const mine = requests.filter((r) => r.for_me).length;
+    return h("div", { class: "card", style: { marginBottom: "16px" } },
+      h("div", { class: "card-h" }, h("div", {}, h("h2", {}, `Access requests (${requests.length})`),
+        h("p", { class: "small muted" }, "People who signed in with Google but have no account yet. Approving creates their account, already linked to that Google login.",
+          mine ? ` ${mine === requests.length ? (mine === 1 ? "It names" : "All of them name") : `${mine} of them name${mine === 1 ? "s" : ""}`} you as their HR contact.` : ""))),
+      h("div", { class: "table-wrap" }, h("table", { class: "table" },
+        h("thead", {}, h("tr", {}, ["Person", "HR contact", "Department", "Note", "Sent", ""].map((x) => h("th", {}, x)))),
+        h("tbody", {}, requests.map((r) => h("tr", {},
+          h("td", {}, h("div", { class: "who-cell" }, ava(r.name || r.email), h("div", {}, h("div", { class: "cell-main" }, r.name || "–"), h("div", { class: "cell-sub" }, r.email)))),
+          h("td", {}, r.for_me ? badge("ok", "You") : (r.hr_email || "–")),
+          h("td", {}, r.department || h("span", { class: "muted" }, "–")),
+          h("td", { class: "small", style: { maxWidth: "260px", whiteSpace: "normal" } }, r.note || h("span", { class: "muted" }, "–")),
+          h("td", { class: "small muted" }, r.submitted_at ? when(r.submitted_at) : "–"),
+          h("td", { class: "r" }, h("div", { class: "row", style: { justifyContent: "flex-end", gap: "6px" } },
+            h("button", { class: "btn sm", onclick: () => rejectRequest(r) }, "Reject"),
+            h("button", { class: "btn sm primary", onclick: () => approveRequest(r) }, "Approve")))))))));
+  }
+
+  async function approveRequest(r) {
+    const name = h("input", { class: "input", value: r.name || "", required: true });
+    const grade = h("select", { class: "input" }, h("option", { value: "" }, "Not set"), grades.map((g) => h("option", { value: g }, g)));
+    const city = h("input", { class: "input", list: "city-list" });
+    const dept = h("input", { class: "input", value: r.department || "" });
+    const code = h("input", { class: "input" });
+    const err = h("div");
+    const body = [h("p", {}, "Give ", h("b", {}, r.email), " an employee account. Grade and city decide which limits they see."),
+      r.note ? h("div", { class: "alert" }, h("div", {}, h("b", {}, "Their note: "), r.note)) : null,
+      h("div", { class: "grid-2" }, field("Full name", name), field("Grade", grade)),
+      h("div", { class: "grid-2" }, field("Base city", city, "Decides the city tier"), field("Department", dept)),
+      field("Employee code", code), err];
+    const ok = await modal({ title: "Approve access", wide: true, body, actions: [{ label: "Cancel", value: null },
+      { label: "Approve and create account", kind: "primary", submit: true, onClick: async () => {
+        if (!grade.value || !city.value.trim()) { errorBox(err, "Set a grade and a base city so their answers use the right limits."); return false; }
+        try {
+          return await api.post(`/api/admin/access-requests/${r.id}/approve`, { name: name.value, grade: grade.value,
+            city: city.value, department: dept.value || null, employee_code: code.value || null });
+        } catch (e) { errorBox(err, e.message); return false; }
+      } }] });
+    if (ok) { toast(`${ok.user.name} can now sign in with Google`, "ok"); route(); refreshRequestCount(); }
+  }
+
+  async function rejectRequest(r) {
+    const note = h("textarea", { class: "input", rows: 3, maxlength: 300, placeholder: "Optional. Shown to them if they open the request page again." });
+    const ok = await modal({ title: `Reject ${r.name || r.email}?`, body: [h("p", {}, "They will not get an account. They can send a new request later."), field("Reason", note)],
+      actions: [{ label: "Cancel", value: null }, { label: "Reject", kind: "danger", onClick: async () => {
+        try { await api.post(`/api/admin/access-requests/${r.id}/reject`, { note: note.value || null }); return true; }
+        catch (e) { toast(e.message, "bad"); return false; } } }] });
+    if (ok) { toast("Request rejected", "ok"); route(); refreshRequestCount(); }
   }
 
   async function importFile(file) {
