@@ -197,7 +197,7 @@ class SIEReranker:
 
 def settings_from_env() -> dict | None:
     url = os.getenv("SIE_URL", "").strip()
-    if not url:
+    if url.lower() in ("", "none", "off"):     # "none" for hosts that won't accept an empty value
         return None
     def model(key: str, default: str) -> str:
         v = os.getenv(key, default).strip()
