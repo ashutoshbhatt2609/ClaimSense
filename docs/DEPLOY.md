@@ -7,7 +7,7 @@ There are two routes:
 
 ## Free deployment (demo and pitch)
 
-Everything below runs on free plans. It takes about 20 minutes, plus 10 for the optional SIE search. The free setup runs the app **with the add-ons** (HR pilot page, SIE search) from `addons/deploy/Dockerfile`; the core `Dockerfile` and `render.yaml` are unchanged and are used by the paid route.
+Everything below runs on free plans. It takes about 20 minutes, plus 10 for the optional SIE search. The free setup runs the app **with the add-ons** (HR pilot page, SIE search) from `addons/deploy/Dockerfile`; the core `Dockerfile` is unchanged and is used by the paid route.
 
 ### What runs where
 
@@ -160,7 +160,7 @@ git push -u origin main
 
 ## 2. Create the service on Render
 
-1. In the Render dashboard choose **New → Blueprint** and pick the repository. Render reads `render.yaml`.
+1. In the Render dashboard choose **New → Blueprint**, pick the repository and set **Blueprint Path** to `addons/deploy/render-free.yaml`. After it is created, upgrade the web service (for example to **Starter**) and the database to paid plans from their **Settings** pages, and add a Render **Key Value** (Redis) instance with `CACHE_BACKEND=redis` and `REDIS_URL` set to its internal URL. (The separate paid Blueprint was removed.)
 2. Fill in the values it asks for:
    - `ADMIN_EMAIL`: the first HR admin (for example your work Google address).
    - `ADMIN_NAME`: their display name.

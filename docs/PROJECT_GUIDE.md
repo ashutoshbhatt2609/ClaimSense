@@ -149,5 +149,5 @@ In the evaluation (`python -m eval.run_eval`), these levers cut the variable cos
 | `web/` | Sign-in, activation, employee and admin pages |
 | `eval/` | Golden conversations and the cost-ladder evaluation |
 | `tests/` | Automated tests |
-| `render.yaml`, `Dockerfile`, `docker-compose.yml`, `deploy/` | Deployment |
+| `Dockerfile`, `docker-compose.yml`, `deploy/`, `addons/deploy/` (free Render Blueprint) | Deployment |
 | `docs/DEPLOY.md` | Step-by-step hosting and Google sign-in setup |

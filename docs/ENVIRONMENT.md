@@ -2,7 +2,7 @@
 
 Every variable has a safe default, so you only fill in a handful. The tables are grouped by when you need them.
 
-On Render, the Blueprint (`render.yaml`) sets everything marked **auto**. It then asks you only for the ones marked **you**. For local development, copy `.env.example` to `.env`.
+On Render, the Blueprint (`addons/deploy/render-free.yaml`) sets everything marked **auto**. It then asks you only for the ones marked **you**. For local development, copy `.env.example` to `.env`.
 
 ## 1. Required to go live
 

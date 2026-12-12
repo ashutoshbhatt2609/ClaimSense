@@ -31,7 +31,7 @@ For real answers set `LLM_PROVIDER=gemini` and `GEMINI_API_KEY`.
 
 ### Render (recommended): web service + managed Postgres + HTTPS
 
-Push the repository to GitHub, then in Render choose **New → Blueprint**. `render.yaml` creates the web service, Postgres and a Redis cache. Step-by-step instructions, including Google sign-in, are in [docs/DEPLOY.md](docs/DEPLOY.md).
+Push the repository to GitHub, then in Render choose **New → Blueprint** with **Blueprint Path** `addons/deploy/render-free.yaml`. It creates a free web service and a free Postgres database. Step-by-step instructions, including Google sign-in, are in [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ### Docker Compose (API + Postgres + Redis, optional Qdrant and HTTPS)
 
