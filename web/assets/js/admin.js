@@ -84,6 +84,8 @@ async function route() {
   S.cleanup = null;
   const id = (location.hash || "#overview").slice(1);
   document.querySelectorAll("#nav a[data-route]").forEach((a) => a.classList.toggle("active", a.dataset.route === id));
+  const activeLink = document.querySelector("#nav a.active");
+  if (activeLink && matchMedia("(max-width: 900px)").matches) activeLink.scrollIntoView({ block: "nearest", inline: "center" });
   const fn = { overview, documents, parameters, employees, announcements: announcementsPage, community: communityPage,
     console: consolePage, optimisation, audit }[id] || overview;
   const token = (S.routeToken = (S.routeToken || 0) + 1);
@@ -520,7 +522,8 @@ async function employees(page) {
   if (requests.length) page.append(requestsCard());
   page.append(h("div", { class: "toolbar" }, q, h("span", { class: "small muted" }, `${users.length} accounts`)));
   page.append(h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", { class: "table" },
-    h("thead", {}, h("tr", {}, ["Name", "Grade", "City", "Department", "Role", "Status", "Last sign-in", ""].map((x) => h("th", {}, x)))), tbody))));
+    h("thead", {}, h("tr", {}, ["Name", "Grade", "City", "Department", "Role", "Status", "Last sign-in", ""].map((x) =>
+      h("th", { class: ["Department", "Role", "Last sign-in"].includes(x) ? "hide-sm" : "" }, x)))), tbody))));
   const datalist = h("datalist", { id: "city-list" }, cities.map((c) => h("option", { value: c.replace(/\b\w/g, (m) => m.toUpperCase()) })));
   page.append(datalist);
 
@@ -530,14 +533,14 @@ async function employees(page) {
       h("td", {}, h("div", { class: "who-cell" }, ava(u.name), h("div", {}, h("div", { class: "cell-main" }, u.name), h("div", { class: "cell-sub" }, [u.email, u.employee_code].filter(Boolean).join(" · "))))),
       h("td", {}, u.grade ? (u.grade_known === false ? badge("bad", `${u.grade}?`) : u.grade) : h("span", { class: "muted" }, "–")),
       h("td", {}, u.city || h("span", { class: "muted" }, "–"), u.tier ? h("div", { class: "cell-sub" }, u.tier) : null),
-      h("td", {}, u.department || h("span", { class: "muted" }, "–")),
-      h("td", {}, u.role === "admin" ? badge("dark", "HR admin") : "Employee"),
+      h("td", { class: "hide-sm" }, u.department || h("span", { class: "muted" }, "–")),
+      h("td", { class: "hide-sm" }, u.role === "admin" ? badge("dark", "HR admin") : "Employee"),
       h("td", {}, badge(...({ active: ["ok", "Active"], invited: ["warn", "Invited"], deactivated: ["", "Deactivated"] })[u.status])),
-      h("td", { class: "small muted" }, u.last_login_at ? when(u.last_login_at) : "never",
+      h("td", { class: "small muted hide-sm" }, u.last_login_at ? when(u.last_login_at) : "never",
         u.google ? h("div", { class: "cell-sub", title: "Linked to a Google account" }, "Google linked") : null),
       h("td", { class: "r" }, h("div", { class: "row", style: { justifyContent: "flex-end", gap: "6px" } },
         h("button", { class: "btn sm", onclick: () => editUser(u) }, "Edit"),
-        u.is_active ? h("button", { class: "btn sm", title: u.status === "invited" ? "New activation link" : "Password reset link", onclick: () => invite(u) }, svg("link"), u.status === "invited" ? "Invite link" : "Reset link") : null)))));
+        u.is_active ? h("button", { class: "btn sm", title: u.status === "invited" ? "New activation link" : "Password reset link", onclick: () => invite(u) }, svg("link"), h("span", { class: "hide-sm-txt" }, u.status === "invited" ? "Invite link" : "Reset link")) : null)))));
   }
   drawRows();
 
@@ -582,13 +585,14 @@ async function employees(page) {
         h("p", { class: "small muted" }, "People who signed in with Google but have no account yet. Approving creates their account, already linked to that Google login.",
           mine ? ` ${mine === requests.length ? (mine === 1 ? "It names" : "All of them name") : `${mine} of them name${mine === 1 ? "s" : ""}`} you as their HR contact.` : ""))),
       h("div", { class: "table-wrap" }, h("table", { class: "table" },
-        h("thead", {}, h("tr", {}, ["Person", "HR contact", "Department", "Note", "Sent", ""].map((x) => h("th", {}, x)))),
+        h("thead", {}, h("tr", {}, ["Person", "HR contact", "Department", "Note", "Sent", ""].map((x) =>
+          h("th", { class: ["Department", "Note", "Sent"].includes(x) ? "hide-sm" : "" }, x)))),
         h("tbody", {}, requests.map((r) => h("tr", {},
           h("td", {}, h("div", { class: "who-cell" }, ava(r.name || r.email), h("div", {}, h("div", { class: "cell-main" }, r.name || "–"), h("div", { class: "cell-sub" }, r.email)))),
           h("td", {}, r.for_me ? badge("ok", "You") : (r.hr_email || "–")),
-          h("td", {}, r.department || h("span", { class: "muted" }, "–")),
-          h("td", { class: "small", style: { maxWidth: "260px", whiteSpace: "normal" } }, r.note || h("span", { class: "muted" }, "–")),
-          h("td", { class: "small muted" }, r.submitted_at ? when(r.submitted_at) : "–"),
+          h("td", { class: "hide-sm" }, r.department || h("span", { class: "muted" }, "–")),
+          h("td", { class: "small hide-sm", style: { maxWidth: "260px", whiteSpace: "normal" } }, r.note || h("span", { class: "muted" }, "–")),
+          h("td", { class: "small muted hide-sm" }, r.submitted_at ? when(r.submitted_at) : "–"),
           h("td", { class: "r" }, h("div", { class: "row", style: { justifyContent: "flex-end", gap: "6px" } },
             h("button", { class: "btn sm", onclick: () => rejectRequest(r) }, "Reject"),
             h("button", { class: "btn sm primary", onclick: () => approveRequest(r) }, "Approve")))))))));

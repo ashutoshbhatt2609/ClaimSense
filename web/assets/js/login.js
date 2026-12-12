@@ -1,4 +1,6 @@
-import { api, errorBox, h, GOOGLE_G, $ } from "./core.js";
+import { api, errorBox, h, logo, GOOGLE_G, $ } from "./core.js";
+
+$("#brand").append(logo());
 
 const ERRORS = {
   no_account: "That Google account can't sign in to ClaimSense right now. Contact your HR team.",

@@ -198,7 +198,9 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .checklist li.ok::before { content: "● "; }
 body.solo { padding: 16px; }
 body.solo .auth-main { min-height: calc(100vh - 32px); }
-@media (max-width: 860px) { .auth { grid-template-columns: 1fr; } .auth-side { display: none; } }
+.auth-brand { display: none; }
+@media (max-width: 860px) { .auth { grid-template-columns: 1fr; } .auth-side { display: none; } .auth-brand { display: block; }
+  .auth-main { align-items: flex-start; padding-top: 36px; } }
 
 /* ---------- admin shell ---------- */
 .shell { display: grid; grid-template-columns: 268px minmax(0, 1fr); min-height: 100%; gap: 16px; padding: 16px; }
@@ -449,12 +451,16 @@ pre.json { margin: 0; font-family: var(--mono); font-size: 11.5px; white-space: 
   .topline .date { font-size: 20px; white-space: nowrap; }
   .bar { grid-template-columns: 110px minmax(0, 1fr) 70px; }
   .grid-2 { grid-template-columns: minmax(0, 1fr); }
+  .table .hide-sm { display: none; }
+  .table .hide-sm-txt { display: none; }
+  .table td.r:last-child { position: sticky; right: 0; background: var(--surface); box-shadow: -8px 0 8px -8px rgba(0,0,0,.15); }
 }
 
 /* ---------- loading, empty states, console ---------- */
 .loader { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 80px 20px; color: var(--muted); font-size: 13.5px; }
 .spin { width: 20px; height: 20px; border-radius: 50%; border: 2.5px solid var(--line); border-top-color: var(--ink); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+@media (max-width: 350px) { .topbar .views button.on .lbl { display: none; } }
 @media (prefers-reduced-motion: reduce) { .spin, .typing i, .toast, .drawer, .overlay { animation: none; } }
 .empty-ico { width: 52px; height: 52px; border-radius: 18px; background: var(--surface-3); color: var(--ink-2); display: grid; place-items: center; margin: 0 auto 12px; }
 .empty-ico svg { width: 24px; height: 24px; }
@@ -551,6 +557,9 @@ pre.json { margin: 0; font-family: var(--mono); font-size: 11.5px; white-space: 
   .workspace.cm { grid-template-columns: minmax(0, 1fr); }
   .cm-only-phone { display: inline-flex; }
   .views button { padding: 0 9px; }
+  .topbar .views button.on .lbl { display: inline; font-size: 13px; }
+  .app .topbar { gap: 5px; }
+  .chat-h h2 { white-space: nowrap; font-size: 17px; }
   /* room for the section tabs: logo mark only, avatar only */
   .topbar > * { flex-shrink: 0; }
   .topbar .logo > span { display: none; }
