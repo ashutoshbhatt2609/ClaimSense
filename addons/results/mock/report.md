@@ -1,16 +1,16 @@
 # ClaimSense extended evaluation
 
-Generated 2026-12-11 11:54.
+Generated 2026-12-13 02:29.
 
 ## Accuracy by test set
 
 | Test set | Conversations | Questions | Correct | Response ms (median / slowest 5%) |
 |---|---|---|---|---|
-| Core (tuned) | 60 | 72 | 98.6% | 6 / 10 |
-| Hard cases | 15 | 15 | 80.0% | 6 / 8 |
-| Held-out (never tuned on) | 13 | 14 | 64.3% | 5 / 6 |
-| Public policy, as uploaded | 11 | 12 | 33.3% | 8 / 9 |
-| Public policy, normalised | 11 | 12 | 83.3% | 7 / 17 |
+| Core (tuned) | 60 | 72 | 98.6% | 12 / 21 |
+| Hard cases | 15 | 15 | 80.0% | 11 / 15 |
+| Held-out (never tuned on) | 13 | 14 | 64.3% | 12 / 17 |
+| Public policy, as uploaded | 11 | 12 | 33.3% | 16 / 20 |
+| Public policy, normalised | 11 | 12 | 83.3% | 15 / 21 |
 
 Model: mock (gemini-2.5-flash-lite / gemini-2.5-flash). Mock model: answers are built from the retrieved clause without a real LLM, so these numbers test retrieval, rules, cache and routing, not a real model's wording. Run with --real for that.
 
@@ -18,11 +18,11 @@ Model: mock (gemini-2.5-flash-lite / gemini-2.5-flash). Mock model: answers are 
 
 | Setup | Correct | Core receipt / conv | Full cost / conv | Variable index | Cache hits | Strong model | Median ms | Slowest 5% ms |
 |---|---|---|---|---|---|---|---|---|
-| Basic RAG | 90.3% | ₹0.0558 | ₹2.1392 | 100 | 0.0% | 88.9% | 6 | 9 |
-| + Cache | 90.3% | ₹0.0352 | ₹2.1185 | 45 | 48.6% | 40.3% | 6 | 9 |
-| + Routing | 90.3% | ₹0.0328 | ₹2.1161 | 39 | 48.6% | 32.6% | 7 | 11 |
-| + Retrieval | 98.6% | ₹0.0225 | ₹2.1058 | 12 | 48.6% | 6.9% | 6 | 9 |
-| + Trimming | 98.6% | ₹0.0210 | ₹2.1043 | 8 | 48.6% | 6.9% | 6 | 10 |
+| Basic RAG | 90.3% | ₹0.0558 | ₹2.1392 | 100 | 0.0% | 88.9% | 7 | 9 |
+| + Cache | 90.3% | ₹0.0352 | ₹2.1185 | 45 | 48.6% | 40.3% | 7 | 12 |
+| + Routing | 90.3% | ₹0.0328 | ₹2.1161 | 39 | 48.6% | 32.6% | 12 | 22 |
+| + Retrieval | 98.6% | ₹0.0225 | ₹2.1058 | 12 | 48.6% | 6.9% | 13 | 21 |
+| + Trimming | 98.6% | ₹0.0210 | ₹2.1043 | 8 | 48.6% | 6.9% | 12 | 21 |
 
 2 passes over the set, so repeat questions can hit the cache. Full cost = core receipt + energy + HR support.
 

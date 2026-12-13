@@ -14,7 +14,7 @@ from ..costs import Ledger, Meter
 from ..kb.annotate import scan_injection
 from ..kb.knowledge import KnowledgeBase
 from ..pii import strip_masks
-from . import grounding, prompts
+from . import grounding, prompts, trip
 from .dialogue import clarify_text, is_followup, missing_details, standalone
 from .llm import CircuitBreaker, MockLLM
 from .router import route
@@ -82,12 +82,14 @@ class Assistant:
             grade = params.canonical_grade(grade)
         city = params.find_city(question) or prof.get("city")
         tier = params.tier_of(city)
+        # Domestic or international trip? Steers search to the right travel clause, and keeps cached answers apart.
+        scope_trip = trip.trip_scope(full_q, params)
 
         # 2. Semantic cache, scoped to knowledge-base version + grade + tier.
         te = time.perf_counter()
         qvec = snap.index.embedder.embed_query(full_q)
         meter.embed_seconds += time.perf_counter() - te
-        scope = f"{run}:" + SemanticCache.scope(snap.version, grade, tier)
+        scope = f"{run}:" + SemanticCache.scope(snap.version, grade, tier) + (f":{scope_trip}" if scope_trip else "")
         if levers.cache:
             tc = time.perf_counter()
             hit, sim = self._cache_lookup(scope, qvec, full_q)
@@ -99,7 +101,7 @@ class Assistant:
                                     root=question if not followup else None)
 
         # 3. Retrieval (dense only in basic mode; hybrid + rerank + top-3 when tuned).
-        hits = snap.index.retrieve(retrieval_q, qvec, grade, tier, levers.retrieval, meter)
+        hits = snap.index.retrieve(retrieval_q + trip.hint(scope_trip), qvec, grade, tier, levers.retrieval, meter)
         if not hits or snap.index.coverage(retrieval_q, hits) < self.s.refuse_below:
             return self._finish(ctx, full_q, "refuse", REFUSE, [], "none", "not in policy", grounded=True, hits=hits)
 
