@@ -20,6 +20,8 @@ jobs:
         run: python -m pytest
       - name: Cost ladder and accuracy (fails if a lever costs accuracy)
         run: python -m eval.run_eval --passes 2
+      - name: Extended eval gate on the mock model (accuracy per set, cache safety)
+        run: python -m addons.eval_plus --final-only --passes 2 --out ci --gate eval/baseline-mock.json
       - name: Configuration check (production settings)
         env:
           APP_ENV: production

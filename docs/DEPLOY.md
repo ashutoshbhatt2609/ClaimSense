@@ -242,6 +242,25 @@ In the service's **Shell** tab on Render, run `python -m claimsense check --live
 
 The same advice is logged when the app starts.
 
+## 6. Real-model evaluation before each release
+
+The normal CI runs every test and the evaluation on the free mock model. A second workflow, **Real-model evaluation** (`.github/workflows/real-eval.yml`), runs the evaluation on Gemini, which costs a little money. It runs when you push a release tag (`v1.2.0`), on pull requests into a `release/*` branch, or by hand.
+
+**One-time setup:**
+1. Add the secret: GitHub → the repository → **Settings → Secrets and variables → Actions → New repository secret**, name `GEMINI_API_KEY`. Use a separate key with a low budget alert in Google AI Studio. Without the secret, the job is skipped.
+2. Create the first baseline: **Actions → Real-model evaluation → Run workflow**, tick **write_baseline**. When it finishes, download `real-eval-report`, read `report.md`, and if the numbers look right, commit its `eval/baseline-gemini.json`.
+
+**What each run does:**
+- Answers the core set twice (the second pass tests the cache), plus the hard, held-out and public-policy sets, on the tuned setup.
+- Stops with exit code 3 once model spend passes the cap (`max_spend_inr`, default ₹25). A normal run is expected to cost a few rupees.
+- Fails if any set drops more than 2 points below the baseline, or if the cache ever serves an answer across grades, cities or policy versions.
+- Uploads the full report as an artifact.
+
+The same check runs locally:
+```bash
+python -m addons.eval_plus --real --final-only --passes 2 --max-spend-inr 25 --gate eval/baseline-gemini.json
+```
+
 ## Other ways to host
 
 | Option | How |
@@ -254,7 +273,7 @@ The same advice is logged when the app starts.
 ## Checklist before real employees use it
 
 - [ ] `APP_ENV=production`, `COOKIE_SECURE=1`, served over HTTPS (`python -m claimsense check` shows no problems)
-- [ ] `LLM_PROVIDER=gemini` with a key, plus an eval run with it: `python -m eval.run_eval`
+- [ ] `LLM_PROVIDER=gemini` with a key, plus a reviewed real-model run and a committed `eval/baseline-gemini.json` (section 6)
 - [ ] Google sign-in tested with an HR account and an employee account
 - [ ] Prices in the environment (`PRICE_*`, `USD_INR`) match current Gemini pricing
 - [ ] Database backups turned on (automatic on paid Render Postgres)

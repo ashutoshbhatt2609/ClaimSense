@@ -1,0 +1,18 @@
+{
+  "written": "2026-12-19 10:32",
+  "model": {
+    "provider": "mock",
+    "lite": "gemini-2.5-flash-lite",
+    "strong": "gemini-2.5-flash",
+    "embedder": "hash-ngrams",
+    "reranker": "lexical"
+  },
+  "accuracy": {
+    "core": 0.9861111111111112,
+    "hard": 0.8,
+    "heldout": 0.6428571428571429,
+    "public_as_is": 0.3333333333333333,
+    "public_normalised": 1.0
+  },
+  "note": "Accuracy floor for the release gate (addons/gate.py). Update only after reviewing a run."
+}

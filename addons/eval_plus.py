@@ -4,6 +4,8 @@
     python -m addons.eval_plus --real             # real model (needs GEMINI_API_KEY in .env)
     python -m addons.eval_plus --sets core,hard   # only some sets
     python -m addons.eval_plus --sie              # search through SIE (needs SIE_URL; see addons/sie.py)
+    python -m addons.eval_plus --real --final-only --passes 1 --max-spend-inr 50 --gate eval/baseline-gemini.json
+                                                  # release gate (see addons/gate.py and .github/workflows/real-eval.yml)
 
 Test sets
   core      eval/golden.jsonl + addons/data/golden_extra.jsonl  (60 conversations), run through the cost ladder
@@ -35,7 +37,10 @@ sys.path.insert(0, str(ROOT))
 
 from claimsense.config import Levers, load_dotenv  # noqa: E402
 
-from . import costs_plus, public_policy, report  # noqa: E402
+from . import costs_plus, gate, public_policy, report  # noqa: E402
+
+BUDGET = gate.Budget()       # real model spend in this run; --max-spend-inr sets the cap
+OPEN: list = []              # services built in this run, closed however the run ends
 
 SETS = ["core", "hard", "heldout", "public"]
 
@@ -73,7 +78,10 @@ def build(work: Path, policies: Path | None = None):
     """An isolated ClaimSense with its own database. Same setup as eval/run_eval.py."""
     from eval.run_eval import build_services
     os.environ["SEED_POLICIES_DIR"] = str(policies or ROOT / "policies")
-    return build_services(work)
+    svc = build_services(work)
+    OPEN.append(svc)
+    BUDGET.add(svc.kb.current().ingest_cost_inr, "document tagging at upload")
+    return svc
 
 
 def run_set(svc, convs: list[dict], name: str, levers: Levers, passes: int, judge, a: costs_plus.Assumptions) -> dict:
@@ -92,6 +100,7 @@ def run_set(svc, convs: list[dict], name: str, levers: Levers, passes: int, judg
                 t0 = time.perf_counter()
                 r = svc.assistant.chat(cid, text, conv.get("profile") if i == 0 else None, levers, run=run_id)
                 wall = (time.perf_counter() - t0) * 1000
+                BUDGET.add(r["cost_inr"]["llm"], f"{name}: {t['q'][:40]}")
                 good, why = judge(t, r)
                 if good and t.get("pii"):
                     leaked = [x for x in t["pii"] if x not in removed]
@@ -212,7 +221,13 @@ def main(argv=None) -> int:
     ap.add_argument("--sie", action="store_true", help="embeddings and reranking from SIE (SIE_URL in .env)")
     ap.add_argument("--out", default="", help="results folder name under addons/results (default: mode)")
     ap.add_argument("--final-only", action="store_true", help="skip the cost ladder; run only the tuned setup")
+    ap.add_argument("--max-spend-inr", type=float, default=0.0,
+                    help="stop (exit 3) once real model spend passes this many rupees (0 = no cap)")
+    ap.add_argument("--gate", default="", help="baseline JSON: fail (exit 1) on an accuracy drop or a cache leak")
+    ap.add_argument("--tolerance", type=float, default=0.02, help="allowed accuracy drop per set (0.02 = 2 points)")
+    ap.add_argument("--write-baseline", default="", help="save this run's accuracy as the new baseline")
     a = ap.parse_args(argv)
+    BUDGET.cap, BUDGET.spent, BUDGET.items = a.max_spend_inr, 0.0, 0
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     load_dotenv()
@@ -235,63 +250,93 @@ def main(argv=None) -> int:
     assume = costs_plus.Assumptions()
     out = {"generated": time.strftime("%Y-%m-%d %H:%M"), "sets": {}, "assumptions": assume.to_dict()}
 
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp = Path(tmp)
-        svc = build(tmp / "sample")
-        s = svc.settings
-        out["model"] = {"provider": s.llm_provider, "lite": s.model_lite, "strong": s.model_strong,
-                        "embedder": svc.embedder.name, "reranker": svc.reranker.name}
-        out["settings"] = {"cpu_inr_per_sec": s.cpu_inr_per_sec, "infra_inr_per_month": s.infra_inr_per_month,
-                           "queries_per_month": s.queries_per_month, "usd_inr": s.usd_inr}
-        print(f"Model: {s.llm_provider} ({s.model_lite} / {s.model_strong}), embedder {svc.embedder.name}")
-        from eval.run_eval import judge as core_judge
-        final_rows = []
-        if "core" in wanted:
-            convs = core_set()
-            print(f"core: {len(convs)} conversations, {sum(len(c['turns']) for c in convs)} turns x {a.passes} passes")
-            ladder = Levers.ladder()[-1:] if a.final_only else Levers.ladder()
-            rungs = []
-            for rung, lv in ladder:
-                res = run_set(svc, convs, f"core {rung}", lv, a.passes, core_judge, assume)
-                sc = score(res, svc, assume)
-                sc["rung"] = rung
-                rungs.append(sc)
-                final_rows = res["rows"]
-                print(f"  {rung:<12} accuracy {sc['accuracy']:.1%}  full cost/conv ₹{sc['cost']['per_conversation']['total_full']:.4f}"
-                      f"  p95 {sc['latency_p95_ms']:.0f} ms")
-            out["sets"]["core"] = {"rungs": rungs, "rows": final_rows}
-            out["cache_safety"] = cache_safety(svc, final_rows)
-        for name, path in (("hard", HERE / "data" / "golden_hard.jsonl"),
-                           ("heldout", HERE / "data" / "golden_heldout.jsonl")):
-            if name in wanted:
-                convs = load(path)
-                res = run_set(svc, convs, name, Levers(), 1, safe_judge(core_judge), assume)
-                sc = score(res, svc, assume)
-                out["sets"][name] = {"score": sc, "rows": res["rows"]}
-                print(f"{name}: {len(convs)} conversations, accuracy {sc['accuracy']:.1%}")
-        svc.shutdown()
-
-        if "public" in wanted:
-            convs = load(public_policy.QUESTIONS)
-            pub = {"source": public_policy.SOURCE}
-            for label, norm in (("as_is", False), ("normalised", True)):
-                pol = public_policy.write_policy(tmp / f"public-{label}" / "policies", norm)
-                psvc = build(tmp / f"public-{label}", pol)
-                snap = psvc.kb.current()
-                res = run_set(psvc, convs, f"public {label}", Levers(), 1, public_policy.judge, assume)
-                sc = score(res, psvc, assume)
-                sc["grades_found"] = snap.params.grades
-                sc["clauses_found"] = [c.title for c in snap.clauses]
-                pub[label] = {"score": sc, "rows": res["rows"]}
-                psvc.shutdown()
-                print(f"public ({label}): accuracy {sc['accuracy']:.1%}, grades found {snap.params.grades[0]}..{snap.params.grades[-1]}")
-            out["sets"]["public"] = pub
-        os.environ.pop("SEED_POLICIES_DIR", None)
+    try:
+        _run(a, wanted, assume, out)
+    except gate.SpendCapReached as e:
+        print(f"\nSTOPPED: {e}. Nothing was gated or written. Raise --max-spend-inr only if the spend is expected.")
+        return 3
+    out["spend_inr"] = round(BUDGET.spent, 4)
+    label = "Real model spend" if a.real else "Model spend (mock: estimated at the configured Gemini prices, not billed)"
+    print(f"{label} this run: ₹{BUDGET.spent:.2f}" + (f" (cap ₹{BUDGET.cap:.2f})" if BUDGET.cap else ""))
 
     folder = HERE / "results" / (a.out or (("gemini" if a.real else "mock") + ("-sie" if a.sie else "")))
     paths = report.write(out, folder)
     print("\nWrote " + ", ".join(str(p.relative_to(ROOT)) for p in paths))
+    if a.write_baseline:
+        print(f"Baseline written: {gate.write_baseline(a.write_baseline, out)}")
+    if a.gate:
+        failures, notes = gate.check(out, gate.load_baseline(a.gate), a.tolerance)
+        print("\nRelease gate (" + a.gate + "):")
+        for n in notes:
+            print(f"  ok    {n}")
+        for f in failures:
+            print(f"  FAIL  {f}")
+        if failures:
+            return 1
+        print("  PASSED")
     return 0
+
+
+def _run(a, wanted, assume, out) -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            _run_in(a, wanted, assume, out, Path(tmp))
+        finally:                   # close every database before the folder is removed (also when the cap stops us)
+            while OPEN:
+                OPEN.pop().shutdown()
+
+
+def _run_in(a, wanted, assume, out, tmp: Path) -> None:
+    svc = build(tmp / "sample")
+    s = svc.settings
+    out["model"] = {"provider": s.llm_provider, "lite": s.model_lite, "strong": s.model_strong,
+                    "embedder": svc.embedder.name, "reranker": svc.reranker.name}
+    out["settings"] = {"cpu_inr_per_sec": s.cpu_inr_per_sec, "infra_inr_per_month": s.infra_inr_per_month,
+                       "queries_per_month": s.queries_per_month, "usd_inr": s.usd_inr}
+    print(f"Model: {s.llm_provider} ({s.model_lite} / {s.model_strong}), embedder {svc.embedder.name}")
+    from eval.run_eval import judge as core_judge
+    final_rows = []
+    if "core" in wanted:
+        convs = core_set()
+        print(f"core: {len(convs)} conversations, {sum(len(c['turns']) for c in convs)} turns x {a.passes} passes")
+        ladder = Levers.ladder()[-1:] if a.final_only else Levers.ladder()
+        rungs = []
+        for rung, lv in ladder:
+            res = run_set(svc, convs, f"core {rung}", lv, a.passes, core_judge, assume)
+            sc = score(res, svc, assume)
+            sc["rung"] = rung
+            rungs.append(sc)
+            final_rows = res["rows"]
+            print(f"  {rung:<12} accuracy {sc['accuracy']:.1%}  full cost/conv ₹{sc['cost']['per_conversation']['total_full']:.4f}"
+                  f"  p95 {sc['latency_p95_ms']:.0f} ms")
+        out["sets"]["core"] = {"rungs": rungs, "rows": final_rows}
+        out["cache_safety"] = cache_safety(svc, final_rows)
+    for name, path in (("hard", HERE / "data" / "golden_hard.jsonl"),
+                       ("heldout", HERE / "data" / "golden_heldout.jsonl")):
+        if name in wanted:
+            convs = load(path)
+            res = run_set(svc, convs, name, Levers(), 1, safe_judge(core_judge), assume)
+            sc = score(res, svc, assume)
+            out["sets"][name] = {"score": sc, "rows": res["rows"]}
+            print(f"{name}: {len(convs)} conversations, accuracy {sc['accuracy']:.1%}")
+    svc.shutdown()
+
+    if "public" in wanted:
+        convs = load(public_policy.QUESTIONS)
+        pub = {"source": public_policy.SOURCE}
+        for label, norm in (("as_is", False), ("normalised", True)):
+            pol = public_policy.write_policy(tmp / f"public-{label}" / "policies", norm)
+            psvc = build(tmp / f"public-{label}", pol)
+            snap = psvc.kb.current()
+            res = run_set(psvc, convs, f"public {label}", Levers(), 1, public_policy.judge, assume)
+            sc = score(res, psvc, assume)
+            sc["grades_found"] = snap.params.grades
+            sc["clauses_found"] = [c.title for c in snap.clauses]
+            pub[label] = {"score": sc, "rows": res["rows"]}
+            psvc.shutdown()
+            print(f"public ({label}): accuracy {sc['accuracy']:.1%}, grades found {snap.params.grades[0]}..{snap.params.grades[-1]}")
+        out["sets"]["public"] = pub
+    os.environ.pop("SEED_POLICIES_DIR", None)
 
 
 if __name__ == "__main__":
