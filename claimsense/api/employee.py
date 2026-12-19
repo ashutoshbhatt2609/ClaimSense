@@ -1,22 +1,29 @@
 """Employee portal API: chat with the policy assistant, conversation history, personal entitlements."""
 from __future__ import annotations
 
+import json
+import logging
+import queue
+import threading
 import time
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .. import audit
 from ..config import Levers
+from ..privacy import erase_history, export_user
 from ..db import utcnow
 from ..kb.knowledge import KnowledgeBase, Snapshot
 from ..models import Conversation, ConversationState, Message, User
-from ..pii import redact
 from .deps import current_user, get_db, services
 from .schemas import ChatIn, FeedbackIn
 
 router = APIRouter(prefix="/api", tags=["employee"])
+log = logging.getLogger("claimsense.chat")
 
 SUGGESTIONS = {
     "cab": "Can I claim a cab to a client site?", "hotel": "What is my hotel limit per night?",
@@ -95,26 +102,34 @@ def home(request: Request, user: User = Depends(current_user)):
     }
 
 
-@router.post("/chat")
-def chat(body: ChatIn, request: Request, user: User = Depends(current_user), s: Session = Depends(get_db)):
+def _start_turn(body: ChatIn, request: Request, user: User, s: Session) -> tuple[str, list[str]]:
+    """Checks shared by both chat endpoints: rate limit, masking, and that the conversation is the caller's."""
     svc = services(request)
     if not svc.limiter.allow(f"chat:{user.id}", svc.settings.chat_per_minute, 60):
         raise HTTPException(429, "You are sending messages too quickly. Please wait a moment.")
-    text, removed = redact(" ".join(body.message.split()))
+    text, removed = svc.redactor.redact(" ".join(body.message.split()))
     if not text:
         raise HTTPException(400, "Type a question first")
     if body.conversation_id:
         conv = s.get(Conversation, body.conversation_id)
         if conv is None or conv.user_id != user.id or conv.channel != "employee":
             raise HTTPException(404, "Conversation not found")
-    else:
+    return text, removed
+
+
+def _run_turn(svc, user: User, conversation_id: str | None, text: str, removed: list[str], s: Session,
+              progress=None) -> dict:
+    """Answer one masked message, store both sides of it, and return the reply."""
+    conv = s.get(Conversation, conversation_id) if conversation_id else None
+    if conv is None:
         conv = Conversation(id=uuid.uuid4().hex[:16], user_id=user.id, channel="employee", title=text[:80])
     levers = live_levers(s)
+    grade, city, uid = user.grade, user.city, user.id
     # End the read transaction so no database connection is held while the model answers (connections are the
     # scarce resource under load). Everything this turn writes is committed together at the end, in one transaction.
     s.commit()
-    result = svc.assistant.chat(conv.id, text, {"grade": user.grade, "city": user.city}, levers, run="live",
-                                user_id=user.id, db=s)
+    result = svc.assistant.chat(conv.id, text, {"grade": grade, "city": city}, levers, run="live",
+                                user_id=uid, db=s, progress=progress)
     s.add(conv)
     s.add(Message(conversation_id=conv.id, role="user", content=text, meta={"redacted": removed}))
     reply = Message(conversation_id=conv.id, role="assistant", content=result["answer"],
@@ -126,6 +141,58 @@ def chat(body: ChatIn, request: Request, user: User = Depends(current_user), s: 
     s.commit()
     return {"conversation_id": conv.id, "message_id": reply.id, "type": result["type"], "answer": result["answer"],
             "citations": result["citations"], "question": text, "redacted": removed, "profile": result["profile"]}
+
+
+@router.post("/chat")
+def chat(body: ChatIn, request: Request, user: User = Depends(current_user), s: Session = Depends(get_db)):
+    text, removed = _start_turn(body, request, user, s)
+    return _run_turn(services(request), user, body.conversation_id, text, removed, s)
+
+
+def _sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@router.post("/chat/stream")
+def chat_stream(body: ChatIn, request: Request, user: User = Depends(current_user), s: Session = Depends(get_db)):
+    """The same turn as /chat, as server-sent events: `stage` events while it works ("searching", "writing",
+    "checking"), then one `answer` event with the reply (or `error`).
+
+    Model text is not streamed word by word on purpose: every answer must pass the grounding check (cited clause,
+    no number that is not in it) before anyone sees it. Progress is shown at once instead, and the page types out
+    the verified answer. Cache hits and rules answers arrive in milliseconds anyway.
+    """
+    svc = services(request)
+    text, removed = _start_turn(body, request, user, s)     # errors here are normal JSON responses
+    uid, conversation_id = user.id, body.conversation_id
+    events: queue.Queue = queue.Queue()
+
+    def work():
+        try:
+            with svc.db.session() as own:                     # the request's session closes before streaming
+                result = _run_turn(svc, own.get(User, uid), conversation_id, text, removed, own,
+                                   progress=lambda stage: events.put(("stage", {"stage": stage})))
+            events.put(("answer", result))
+        except Exception:  # noqa: BLE001
+            log.exception("Streaming chat turn failed")
+            events.put(("error", {"detail": "Something went wrong on our side. Please try again."}))
+        events.put(None)
+
+    def stream():
+        yield _sse("stage", {"stage": "received", "question": text, "redacted": removed})
+        threading.Thread(target=work, name="chat-turn", daemon=True).start()
+        while True:
+            try:
+                item = events.get(timeout=15)
+            except queue.Empty:
+                yield ": still working\n\n"                  # keeps proxies from closing a quiet connection
+                continue
+            if item is None:
+                return
+            yield _sse(*item)
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @router.get("/conversations")
@@ -160,6 +227,31 @@ def delete_conversation(conv_id: str, user: User = Depends(current_user), s: Ses
         s.delete(state)
     s.commit()
     return {"ok": True}
+
+
+@router.get("/me/export")
+def export_my_data(request: Request, user: User = Depends(current_user), s: Session = Depends(get_db)):
+    """Download everything ClaimSense holds about you (DPDP Act: right of access)."""
+    data = export_user(s, user, services(request).settings.chat_retention_days)
+    audit.record(s, "user.data_export", user, f"user:{user.id}")
+    s.commit()
+    day = utcnow().strftime("%Y-%m-%d")
+    return JSONResponse(data, headers={"Content-Disposition": f'attachment; filename="claimsense-my-data-{day}.json"'})
+
+
+@router.delete("/me/history")
+def delete_my_history(user: User = Depends(current_user), s: Session = Depends(get_db)):
+    """Delete all your chats and unlink your cost-log rows (DPDP Act: right of erasure). Your account stays."""
+    done = erase_history(s, user)
+    audit.record(s, "user.history_deleted", user, f"user:{user.id}", done)
+    s.commit()
+    return {"ok": True, **done}
+
+
+@router.get("/me/privacy")
+def my_privacy(request: Request, user: User = Depends(current_user)):
+    days = services(request).settings.chat_retention_days
+    return {"retention_days": days}
 
 
 @router.post("/messages/{message_id}/feedback")

@@ -1,0 +1,51 @@
+# ClaimSense production image (with the add-ons): neural search models baked in, observability libraries included.
+#   docker build -f addons/deploy/Dockerfile.production -t claimsense-prod .
+#   docker build -f addons/deploy/Dockerfile.production --build-arg PRESIDIO=1 -t claimsense-prod .   # + name NER
+#
+# Differences from the free image (addons/deploy/Dockerfile):
+#   * bge-small embeddings and the MiniLM cross-encoder reranker (better search), on CPU-only PyTorch so the image
+#     stays around 1.5 GB instead of 4+ GB with CUDA. Both models are downloaded at build time, so a container
+#     starts without internet access and without a slow first request.
+#   * sentry-sdk and OpenTelemetry are installed; they stay off until SENTRY_DSN / OTEL_EXPORTER_OTLP_ENDPOINT are set.
+#   * 2 workers per container. Needs about 2 GB of memory (each worker loads the two models, ~350 MB).
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    HF_HOME=/app/models HF_HUB_DISABLE_TELEMETRY=1
+WORKDIR /app
+
+ARG PRESIDIO=0
+COPY requirements.txt requirements-full.txt ./
+RUN pip install -r requirements.txt && \
+    pip install torch --index-url https://download.pytorch.org/whl/cpu && \
+    pip install -r requirements-full.txt && \
+    pip install "sentry-sdk>=2.0" "opentelemetry-sdk>=1.24" "opentelemetry-exporter-otlp-proto-http>=1.24" \
+                "opentelemetry-instrumentation-fastapi>=0.45b0" && \
+    if [ "$PRESIDIO" = "1" ]; then pip install "presidio-analyzer>=2.2" && python -m spacy download en_core_web_lg; fi
+
+# Bake the models into the image (no download at start-up; works with outbound internet blocked).
+RUN python -c "from sentence_transformers import SentenceTransformer, CrossEncoder; \
+SentenceTransformer('BAAI/bge-small-en-v1.5', device='cpu'); \
+CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2', device='cpu')"
+ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+
+COPY claimsense ./claimsense
+COPY web ./web
+COPY policies ./policies
+COPY eval ./eval
+COPY addons ./addons
+
+RUN useradd --create-home --uid 10001 claimsense && mkdir -p /app/data && \
+    chown -R claimsense:claimsense /app/data /app/models
+USER claimsense
+
+ENV APP_ENV=production DATA_DIR=/app/data WEB_CONCURRENCY=2 PORT=8000 EMBEDDER=bge RERANKER=cross \
+    CACHE_BACKEND=redis
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=180s --retries=3 \
+  CMD python -c "import urllib.request,sys,os; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:%s/ready' % os.environ.get('PORT', '8000'), timeout=4).status == 200 else 1)"
+
+# `init` creates tables and the first admin once, before the workers start. Several containers running `init` at
+# the same moment is safe (first-start setup tolerates a race). Proxy headers are trusted from FORWARDED_ALLOW_IPS.
+CMD ["sh", "-c", "python -m claimsense init && exec uvicorn addons.app:app --host 0.0.0.0 --port ${PORT} --workers ${WEB_CONCURRENCY} --proxy-headers --no-server-header --timeout-graceful-shutdown 20"]

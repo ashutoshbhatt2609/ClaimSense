@@ -220,6 +220,23 @@ class GeminiLLM:
 
 
 def get_llm(settings):
+    """The primary model client, wrapped in the LLM gateway when a backup provider is configured."""
     if settings.llm_provider == "gemini":
-        return GeminiLLM(settings.gemini_api_key, settings.llm_max_concurrency, settings.llm_timeout)
-    return MockLLM(settings.mock_llm_latency_ms)
+        primary = GeminiLLM(settings.gemini_api_key, settings.llm_max_concurrency, settings.llm_timeout)
+    else:
+        primary = MockLLM(settings.mock_llm_latency_ms)
+    if not settings.llm_fallback_url:
+        return primary
+    from .gateway import LLMGateway, OpenAICompatLLM, Provider
+
+    lite = settings.fallback_model_lite
+    providers = [
+        Provider(settings.llm_provider, primary, {"lite": settings.model_lite, "strong": settings.model_strong},
+                 {"lite": settings.price_lite, "strong": settings.price_strong}),
+        Provider(settings.llm_fallback_name,
+                 OpenAICompatLLM(settings.llm_fallback_url, settings.llm_fallback_key, settings.llm_max_concurrency,
+                                 settings.llm_timeout),
+                 {"lite": lite, "strong": settings.fallback_model_strong or lite},
+                 {"lite": settings.price_fallback_lite, "strong": settings.price_fallback_strong}),
+    ]
+    return LLMGateway(providers, settings.model_strong, settings.llm_hedge_ms)

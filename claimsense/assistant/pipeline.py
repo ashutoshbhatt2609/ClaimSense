@@ -14,7 +14,7 @@ from ..costs import Ledger, Meter
 from ..kb.annotate import scan_injection
 from ..kb.knowledge import KnowledgeBase
 from ..pii import strip_masks
-from . import grounding, prompts, trip
+from . import grounding, prompts, rules, trip
 from .dialogue import clarify_text, is_followup, missing_details, standalone
 from .llm import CircuitBreaker, MockLLM
 from .router import route
@@ -39,9 +39,15 @@ class Assistant:
         self.sessions = Sessions(ledger.db)
         self.breaker = CircuitBreaker()
         self.extractive = MockLLM()          # zero-cost, grounded answers when the model is unavailable
+        self.metrics = None                  # observability.Metrics, set by Services
 
     def chat(self, conv_id: str | None, message: str, profile: dict | None = None,
-             levers: Levers = Levers(), run: str = "live", user_id: int | None = None, db=None) -> dict:
+             levers: Levers = Levers(), run: str = "live", user_id: int | None = None, db=None,
+             prewarm: bool = False, progress=None) -> dict:
+        """One turn. `prewarm=True` (cache warmer): fill the live cache, log the cost under run "prewarm",
+        and keep no conversation memory. `progress(stage)` is called as the turn moves on ("searching",
+        "writing", "checking"), so the chat can show where it is while the employee waits."""
+        step = progress or (lambda _stage: None)
         t0 = time.perf_counter()
         shown = message                       # what the cost log shows HR, masks included ("[phone removed]")
         message = strip_masks(message)        # mask words like "phone" must not steer retrieval
@@ -55,7 +61,7 @@ class Assistant:
         meter = Meter()
         prof = state["profile"]
         ctx = dict(shown=shown, db=db, conv_id=conv_id, state=state, run=run, t0=t0, meter=meter, message=message, snap=snap,
-                   user_id=user_id)
+                   user_id=user_id, prewarm=prewarm)
 
         if not snap.clauses:
             return self._finish(ctx, message, "refuse", NO_KB, [], "none", "knowledge base empty")
@@ -101,6 +107,7 @@ class Assistant:
                                     root=question if not followup else None)
 
         # 3. Retrieval (dense only in basic mode; hybrid + rerank + top-3 when tuned).
+        step("searching")
         hits = snap.index.retrieve(retrieval_q + trip.hint(scope_trip), qvec, grade, tier, levers.retrieval, meter)
         if not hits or snap.index.coverage(retrieval_q, hits) < self.s.refuse_below:
             return self._finish(ctx, full_q, "refuse", REFUSE, [], "none", "not in policy", grounded=True, hits=hits)
@@ -112,14 +119,28 @@ class Assistant:
             return self._finish(ctx, full_q, "clarify", clarify_text(missing, params), [], "none",
                                 "needs " + " and ".join(missing), hits=hits)
 
-        # 5. Route, generate, check grounding; escalate once, then fall back.
+        # 5. Plain limit lookup with exactly one answer for this employee? Read it from the limits table (no model).
+        if levers.rules:
+            focus_q = question if followup else full_q
+            ruled = rules.answer(focus_q, hits, snap.limits, grade, tier, params)
+            if ruled:
+                text, cid, why = ruled
+                if grounding.check(text, [cid], hits, params)[0]:
+                    if levers.cache:
+                        self._cache_store(scope, qvec, full_q, {"answer": text, "citations": [cid]})
+                    return self._finish(ctx, full_q, "answer", text, [cid], "rules", why, grounded=True, hits=hits,
+                                        root=question if not followup else None, used={"grade": grade, "tier": tier})
+
+        # 6. Route, generate, check grounding; escalate once, then fall back.
         focus = question if followup else full_q     # what the employee is asking about right now
         model, reason = route(focus, hits, self.s, levers)
         system, user = prompts.build(full_q, hits, {**prof, "grade": grade, "city": city}, tier, state,
                                      levers.trimming, params)
         gen = dict(question=focus, hits=hits, grade=grade, tier=tier, params=params)
+        step("writing")
         res, model, reason = self._generate(system, user, model, reason, gen)
         meter.calls += res.calls
+        step("checking")
         ok, why = grounding.check(res.answer, res.citations, hits, params)
         if not ok and model not in (self.s.model_strong, "extractive"):
             model, reason = self.s.model_strong, f"{reason}; escalated ({why})"
@@ -157,6 +178,9 @@ class Assistant:
             try:
                 res = self.llm.generate(system, user, model, **gen)
                 self.breaker.success()
+                via = getattr(res, "provider", None)
+                if via and via != getattr(self.llm, "providers", [None])[0].name:
+                    reason = f"{reason}; answered by backup provider {via}"
                 return res, model, reason
             except Exception as e:  # noqa: BLE001  (any provider failure degrades the same way)
                 self.breaker.failure()
@@ -176,12 +200,13 @@ class Assistant:
             state["history"] = state["history"][-12:]
             state["summary"] = f"Employee last asked: {full_q[:200]}" + (f" (answered from {', '.join(citations)})"
                                                                            if citations else "")
-        self.sessions.save(ctx["conv_id"], state, db=ctx["db"])
+        if not ctx.get("prewarm"):
+            self.sessions.save(ctx["conv_id"], state, db=ctx["db"])
         cost = meter.price(self.s, snap.ingest_cost_inr)
         latency = (time.perf_counter() - ctx["t0"]) * 1000
         pt = sum(c["in"] for c in meter.calls)
         ot = sum(c["out"] for c in meter.calls)
-        self.ledger.record(ctx["run"], ctx["conv_id"], state["turn"], {
+        self.ledger.record("prewarm" if ctx.get("prewarm") else ctx["run"], ctx["conv_id"], state["turn"], {
             "question": ctx.get("shown") or message, "standalone": full_q, "outcome": outcome, "model": model, "route_reason": reason,
             "cache_hit": cache_hit, "grounded": grounded, "prompt_tokens": pt, "output_tokens": ot,
             "llm_calls": len(meter.calls), "latency_ms": latency}, cost, user_id=ctx["user_id"],
@@ -189,7 +214,7 @@ class Assistant:
         by_id = snap.by_id
         prof = state["profile"]
         tier = snap.params.tier_of(prof.get("city"))
-        return {
+        result = {
             "conv_id": ctx["conv_id"], "type": outcome, "answer": answer,
             "citations": [{"id": c, "title": by_id[c].title, "policy": by_id[c].policy,
                            "document": by_id[c].document_title} for c in citations if c in by_id],
@@ -201,3 +226,6 @@ class Assistant:
             "retrieved": [{"id": h.clause.id, "score": round(h.score, 3), "superseded_by": h.superseded_by}
                           for h in (hits or [])],
         }
+        if self.metrics is not None:
+            self.metrics.chat_turn(result, self.s, "prewarm" if ctx.get("prewarm") else ctx["run"])
+        return result

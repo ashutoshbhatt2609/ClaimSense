@@ -16,7 +16,7 @@ Reports (addons/results/<mock|gemini>/): report.md, report.html (print to PDF), 
   * full cost per conversation: the core receipt + energy + HR support, infra split into lines, HR-only baseline
   * cache safety: wrong answers served from cache, cross-grade/city leaks, stale answers after a policy change
   * routing: cheap vs strong model share, accuracy per model, escalations
-Messages are masked with claimsense.pii.redact first, exactly as the chat API does.
+Messages are masked with the same Redactor as the chat API (numbers, names, addresses) first.
 """
 from __future__ import annotations
 
@@ -34,7 +34,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 from claimsense.config import Levers, load_dotenv  # noqa: E402
-from claimsense.pii import redact  # noqa: E402
 
 from . import costs_plus, public_policy, report  # noqa: E402
 
@@ -89,7 +88,7 @@ def run_set(svc, convs: list[dict], name: str, levers: Levers, passes: int, judg
             n_conv += 1
             cid = f"{run_id}:{p}:{conv['id']}"
             for i, t in enumerate(conv["turns"]):
-                text, removed = redact(" ".join(t["q"].split()))
+                text, removed = svc.redactor.redact(" ".join(t["q"].split()))
                 t0 = time.perf_counter()
                 r = svc.assistant.chat(cid, text, conv.get("profile") if i == 0 else None, levers, run=run_id)
                 wall = (time.perf_counter() - t0) * 1000
@@ -250,7 +249,7 @@ def main(argv=None) -> int:
         if "core" in wanted:
             convs = core_set()
             print(f"core: {len(convs)} conversations, {sum(len(c['turns']) for c in convs)} turns x {a.passes} passes")
-            ladder = [("+ Trimming", Levers())] if a.final_only else Levers.ladder()
+            ladder = Levers.ladder()[-1:] if a.final_only else Levers.ladder()
             rungs = []
             for rung, lv in ladder:
                 res = run_set(svc, convs, f"core {rung}", lv, a.passes, core_judge, assume)

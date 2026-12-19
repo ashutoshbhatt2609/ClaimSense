@@ -19,7 +19,6 @@ from ..config import ROOT, Levers
 from ..db import utcnow
 from ..kb.knowledge import KnowledgeBase
 from ..models import AuditLog, ClauseRow, Conversation, Document, DocumentFile, KBVersion, Message, User
-from ..pii import redact
 from ..security import new_token, token_hash
 from .deps import client_ip, get_db, require_admin, services
 from .employee import entitlements, forget_levers, live_levers
@@ -230,7 +229,9 @@ def kb_publish(body: PublishIn, request: Request, admin: User = Depends(require_
         row = services(request).kb.publish(s, admin, body.note)
     except ValueError as e:
         raise HTTPException(400, str(e))
-    return {"ok": True, "version": row.version, "clauses": row.clause_count, "ingest_cost_inr": row.ingest_cost_inr}
+    warming = services(request).prewarm.start(admin)
+    return {"ok": True, "version": row.version, "clauses": row.clause_count, "ingest_cost_inr": row.ingest_cost_inr,
+            "prewarming": warming}
 
 
 @router.post("/kb/versions/{version_id}/activate")
@@ -239,7 +240,7 @@ def kb_activate(version_id: int, request: Request, admin: User = Depends(require
         row = services(request).kb.activate(s, version_id, admin)
     except LookupError as e:
         raise HTTPException(404, str(e))
-    return {"ok": True, "version": row.version}
+    return {"ok": True, "version": row.version, "prewarming": services(request).prewarm.start(admin)}
 
 
 # ================================================================== parameters
@@ -317,7 +318,10 @@ def get_settings(request: Request, s: Session = Depends(get_db)):
         "runtime": {"environment": st.app_env, "llm_provider": st.llm_provider, "model_lite": st.model_lite,
                     "model_strong": st.model_strong, "embedder": svc.embedder.name, "reranker": svc.reranker.name,
                     "vector_store": st.vector_backend, "cache": st.cache_backend,
-                    "database": st.database_url.split(":", 1)[0], "llm_annotation": st.llm_annotation},
+                    "database": st.database_url.split(":", 1)[0], "llm_annotation": st.llm_annotation,
+                    "llm_providers": svc.llm.status() if hasattr(svc.llm, "status") else None,
+                    "prewarm": {"enabled": svc.prewarm.enabled, "running": svc.prewarm.running,
+                                "questions": st.prewarm_questions, "last": svc.prewarm.last}},
         "costs": {"usd_inr": st.usd_inr, "price_lite": st.price_lite, "price_strong": st.price_strong,
                   "infra_inr_per_month": st.infra_inr_per_month, "queries_per_month": st.queries_per_month,
                   "queries_per_policy_version": st.queries_per_policy_version},
@@ -559,7 +563,7 @@ def console_chat(body: ConsoleChatIn, request: Request, admin: User = Depends(re
                  s: Session = Depends(get_db)):
     """Try the assistant as any grade and city, with the cost levers of your choice, and see the full trace."""
     svc = services(request)
-    text, removed = redact(" ".join(body.message.split()))
+    text, removed = svc.redactor.redact(" ".join(body.message.split()))
     if body.conversation_id:
         conv = s.get(Conversation, body.conversation_id)
         if conv is None or conv.user_id != admin.id or conv.channel != "console":

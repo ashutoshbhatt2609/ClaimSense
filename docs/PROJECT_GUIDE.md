@@ -40,7 +40,7 @@ HR signs in (password or Google)
 
 ```
 "My phone is 98xxxxxx, what is my hotel limit in Pune?"
-  1. PII masking         phone, PAN, Aadhaar, card, bank and email numbers removed before anything else
+  1. PII masking         phone, PAN, Aadhaar, card, bank, email, employee IDs, addresses and people's names removed first
   2. Context             follow-ups rewritten into a standalone question; a rolling summary, not the whole chat
   3. Profile             grade and city come from HR's record, never from what the employee types
   4. Semantic cache      same question + same policy version + same grade and tier -> reuse the answer (cost ~0)
@@ -99,7 +99,7 @@ The design rule: **call a paid API only where it clearly beats local code, and m
 | Keyword search | BM25, built in | none | |
 | Document parsing | pypdf, python-docx, openpyxl, CSV, Markdown | Google Document AI, AWS Textract | Only for scanned (image) PDFs that need OCR |
 | Clause tagging | Rules (headings, grades, tiers, amounts, dates) | One Gemini call per document (`LLM_ANNOTATION=1`) | Free-form policies with unusual wording |
-| PII masking | Regex detectors (phone, PAN, Aadhaar, card, IFSC/bank, email) | Google DLP, AWS Comprehend | Free-text names and addresses at scale |
+| PII masking | Pattern detectors (phone, PAN, Aadhaar, card, IFSC/bank, email, employee ID, addresses, PIN codes) plus names from the user directory and cue words; optional Presidio (`PII_NER=presidio`) | Google DLP, AWS Comprehend | Names the directory and cue words miss, in many languages |
 | Semantic cache | In-process cache | Redis | Several app copies |
 | Sign-in | Passwords (Argon2), invitations, sessions | **Google OpenID Connect** | When the company uses Google Workspace |
 | Email (invites) | Copyable activation links | SendGrid, SES, Gmail API | To send invites automatically |
@@ -109,7 +109,7 @@ The design rule: **call a paid API only where it clearly beats local code, and m
 ### How API spend is kept low
 
 1. **Semantic cache.** Repeated questions, which are most HR questions, never reach the model.
-2. **No-model paths.** Refusals, clarifying questions and the entitlements panel are answered without an LLM call.
+2. **No-model paths.** Refusals, clarifying questions and the entitlements panel are answered without an LLM call. So are plain limit lookups ("what is my hotel limit?"): when the best clause holds exactly one limit for the employee's grade and tier, the answer is read from the limits table and quotes the policy sentence (`assistant/rules.py`, lever `rules`).
 3. **Routing.** The cheap model handles simple lookups; the stronger model is used only when needed.
 4. **Tight retrieval.** Only the top three clauses, and only their relevant sentences, go into the prompt.
 5. **Token trimming.** A compact prompt and a rolling summary instead of the full chat history.
@@ -120,7 +120,6 @@ In the evaluation (`python -m eval.run_eval`), these levers cut the variable cos
 ### What could be built next to need even fewer APIs
 
 - **A small local model** (for example Llama 3.2 3B or Qwen 2.5 3B through llama.cpp or Ollama) for simple lookups, keeping Gemini only for hard questions. Trade-off: needs a server with more memory.
-- **Answer templates for limits.** Most questions are "what is my limit for X". These can be answered straight from the structured limits table, as the entitlements panel already does, with no LLM at all.
 - **Local OCR** with Tesseract for scanned PDFs instead of a cloud OCR API.
 - **Email through the company's own SMTP server** instead of a mail API.
 

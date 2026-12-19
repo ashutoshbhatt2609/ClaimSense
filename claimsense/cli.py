@@ -40,6 +40,31 @@ def cmd_init(_args) -> int:
     return 0
 
 
+def cmd_prewarm(_args) -> int:
+    svc = _services()
+    svc.startup()
+    if not svc.prewarm.enabled:
+        print("Pre-warming is off (PREWARM_QUESTIONS=0).")
+        return 1
+    st = svc.prewarm.run("cli")
+    print("Cache pre-warmed: " + ", ".join(f"{k}={v}" for k, v in st.items()))
+    if svc.settings.cache_backend != "redis":
+        print("Note: CACHE_BACKEND is not redis, so this warmed only this process's memory. Use Redis to share it.")
+    svc.shutdown()
+    return 0
+
+
+def cmd_retention(_args) -> int:
+    svc = _services()
+    days = svc.settings.chat_retention_days
+    if days <= 0:
+        print("CHAT_RETENTION_DAYS is 0: chats are kept until deleted. Nothing to do.")
+        return 0
+    print(f"Retention ({days} days): " + ", ".join(f"{k}={v}" for k, v in svc.housekeeping().items()))
+    svc.shutdown()
+    return 0
+
+
 def cmd_create_admin(args) -> int:
     svc = _services()
     email = args.email.strip().lower()
@@ -73,6 +98,9 @@ def cmd_check(args) -> int:
     print(f"environment     {st.app_env}")
     print(f"database        {db}")
     print(f"llm             {st.llm_provider} ({st.model_lite} / {st.model_strong})")
+    if st.llm_fallback_url:
+        print(f"llm backup      {st.llm_fallback_name} ({st.fallback_model_lite} / {st.fallback_model_strong or st.fallback_model_lite})"
+              f" via OpenAI-compatible API{f', hedge after {st.llm_hedge_ms:g} ms' if st.llm_hedge_ms else ''}")
     print(f"retrieval       embedder={st.embedder} reranker={st.reranker} vectors={st.vector_backend}")
     print(f"answer cache    {st.cache_backend}   (conversation memory: database)")
     print(f"public url      {st.public_url}  secure cookies={st.cookie_secure}")
@@ -94,6 +122,7 @@ def cmd_check(args) -> int:
             warnings.append("ADMIN_EMAIL is empty: no one can sign in to the HR portal on a fresh database")
         elif not st.admin_password and not st.google_enabled:
             warnings.append("Set ADMIN_PASSWORD or Google sign-in, or the first admin cannot sign in")
+    warnings += st.scale_advice()
     if getattr(args, "live", False):
         problems += _live_checks(st)
     for w in warnings:
@@ -156,6 +185,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("email")
     p.add_argument("--name")
     p.set_defaults(fn=cmd_create_admin)
+    sub.add_parser("retention", help="delete chats older than CHAT_RETENTION_DAYS now (also runs every 6 hours)"
+                   ).set_defaults(fn=cmd_retention)
+    sub.add_parser("prewarm", help="answer the top questions for every grade and city tier now (fills the cache)"
+                   ).set_defaults(fn=cmd_prewarm)
     p = sub.add_parser("check", help="pre-flight: show the configuration and find problems")
     p.add_argument("--live", action="store_true", help="also connect to the database, Redis and the Gemini API")
     p.set_defaults(fn=cmd_check)

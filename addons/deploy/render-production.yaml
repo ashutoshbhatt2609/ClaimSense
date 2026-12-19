@@ -1,0 +1,96 @@
+# PAID Render Blueprint for ClaimSense in production (plan item 1.8 in docs/SCALING.md). The free Blueprint,
+# addons/deploy/render-free.yaml, is unchanged and stays the default for demos.
+#   Render dashboard → New → Blueprint → pick the repository → Blueprint Path: addons/deploy/render-production.yaml
+# Creates: 2 always-on web instances (2 GB each), managed Postgres 16 with backups and point-in-time recovery, and a
+# Key Value (Redis-compatible) instance shared by every instance for the answer cache and rate limits.
+# Check current prices on render.com/pricing before applying; Render shows the monthly total before it creates anything.
+services:
+  - type: web
+    name: claimsense
+    runtime: docker
+    plan: standard              # 2 GB RAM: room for 2 workers with the neural search models
+    numInstances: 2             # two instances: no downtime during deploys or if one instance fails
+    region: singapore           # nearest Render region to India
+    dockerfilePath: ./addons/deploy/Dockerfile.production
+    dockerContext: .
+    healthCheckPath: /ready     # database reachable and a policy version loaded
+    autoDeploy: true
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: COOKIE_SECURE
+        value: "1"
+      - key: FORWARDED_ALLOW_IPS
+        value: "*"
+      - key: WEB_CONCURRENCY
+        value: "2"
+      # Database connections at peak = instances x workers x (pool + overflow) = 2 x 2 x 20 = 80, inside the
+      # ~100 a small managed Postgres allows. Raise only with a bigger database plan or PgBouncer.
+      - key: DB_POOL_SIZE
+        value: "10"
+      - key: DB_MAX_OVERFLOW
+        value: "10"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: claimsense-db
+          property: connectionString
+      - key: CACHE_BACKEND
+        value: redis
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: claimsense-cache
+          property: connectionString
+      - key: EMBEDDER
+        value: bge
+      - key: RERANKER
+        value: cross
+      # ---- people and models (you fill these in; never commit them) ----
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_NAME
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false             # leave empty to sign in with Google only
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_ALLOWED_DOMAINS
+        sync: false
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: GEMINI_API_KEY
+        sync: false
+      # Backup model provider for the LLM gateway (any OpenAI-compatible API). Leave empty for none.
+      - key: LLM_FALLBACK_URL
+        sync: false
+      - key: LLM_FALLBACK_KEY
+        sync: false
+      - key: FALLBACK_MODEL_LITE
+        sync: false
+      # ---- privacy and operations ----
+      - key: CHAT_RETENTION_DAYS
+        value: "90"
+      - key: METRICS_TOKEN
+        generateValue: true     # random token for /metrics; read it in Render → Environment
+      - key: SENTRY_DSN
+        sync: false
+      - key: PREWARM_QUESTIONS
+        value: "20"
+      - key: SEED_SAMPLE_POLICIES
+        value: "0"              # start empty: HR uploads the real policies
+
+  - type: keyvalue
+    name: claimsense-cache
+    plan: starter
+    region: singapore
+    maxmemoryPolicy: allkeys-lru   # the cache can be rebuilt; drop the oldest answers when full
+    ipAllowList: []                # private network only
+
+databases:
+  - name: claimsense-db
+    plan: basic-1gb
+    region: singapore
+    postgresMajorVersion: "16"
+    ipAllowList: []                # private network only

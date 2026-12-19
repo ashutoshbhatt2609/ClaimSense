@@ -82,8 +82,8 @@ def test_grounding_rejects_invented_numbers(svc):
 
 def test_levers_cut_tokens(svc):
     q, p = "What is the hotel limit per night?", {"grade": "L3", "city": "Pune"}
-    basic = svc.assistant.chat("p1", q, p, Levers(False, False, False, False), run="t")
-    tuned = svc.assistant.chat("p2", q, p, Levers(False, True, True, True), run="t")
+    basic = svc.assistant.chat("p1", q, p, Levers(False, False, False, False, False), run="t")
+    tuned = svc.assistant.chat("p2", q, p, Levers(False, True, True, True, False), run="t")
     assert tuned["tokens"]["prompt"] < basic["tokens"]["prompt"] / 2
     assert tuned["cost_inr"]["llm"] < basic["cost_inr"]["llm"]
 

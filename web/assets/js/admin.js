@@ -746,6 +746,7 @@ async function optimisation(page) {
     ["routing", "Model routing", "Sends simple lookups to the cheaper model and only comparisons, calculations or amendments to the stronger one."],
     ["retrieval", "Tuned retrieval", "Hybrid dense + keyword search, reranking, and only the top three clauses go to the model."],
     ["trimming", "Token trimming", "A compact prompt, only the relevant sentences of each clause, and a rolling summary instead of full history."],
+    ["rules", "Rules answers", "Plain limit questions (\"what is my hotel limit?\") are answered from the published limits table with the policy sentence quoted. No model call."],
   ];
   const saveBtn = h("button", { class: "btn primary", onclick: async () => {
     try { await api.put("/api/admin/settings", { levers }); toast("Live cost levers saved", "ok"); } catch (e) { toast(e.message, "bad"); }
@@ -761,6 +762,13 @@ async function optimisation(page) {
         "Strong model": st.runtime.model_strong, Embeddings: st.runtime.embedder, Reranker: st.runtime.reranker,
         "Vector store": st.runtime.vector_store, "Cache and sessions": st.runtime.cache, Database: st.runtime.database,
         "Infra cost / month": inr(st.costs.infra_inr_per_month, 0), "Queries / month (for amortising)": num(st.costs.queries_per_month),
+        "Model failover": st.runtime.llm_providers
+          ? st.runtime.llm_providers.map((p) => `${p.name} (${p.state === "open" ? "paused" : "ok"}, ${num(p.served)} served, ${num(p.failures)} failed)`).join(" → ") + " → quote the clause"
+          : "none (if the model fails, answers quote the clause)",
+        "Cache pre-warming": !st.runtime.prewarm.enabled ? "off (PREWARM_QUESTIONS=0)"
+          : st.runtime.prewarm.running ? "running now"
+          : st.runtime.prewarm.last ? `${st.runtime.prewarm.last.version}: ${num(st.runtime.prewarm.last.questions)} questions × ${num(st.runtime.prewarm.last.scopes)} grade/tier scopes, ${num(st.runtime.prewarm.last.stored)} answers stored (${num(st.runtime.prewarm.last.rules)} from rules), ${num(st.runtime.prewarm.last.llm_calls)} model calls, ${inr(st.runtime.prewarm.last.cost_inr, 2)}` + (st.runtime.prewarm.last.stopped ? ` · stopped: ${st.runtime.prewarm.last.stopped}` : "")
+          : `on: top ${num(st.runtime.prewarm.questions)} questions after each publish`,
       }).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
       st.runtime.llm_provider === "mock" ? h("div", { class: "alert warn", style: { marginTop: "12px" } }, "Running on the offline mock model. Set LLM_PROVIDER=gemini and GEMINI_API_KEY for real answers and real token costs.") : null))));
   const card = h("div", { class: "card" }, h("div", { class: "card-h" }, h("h2", {}, "Cost ladder from the last evaluation"),

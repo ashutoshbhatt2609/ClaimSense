@@ -15,8 +15,9 @@ COMPONENTS = ["llm", "embedding", "vector_db", "rerank_cpu", "ingestion_amortise
 VARIABLE = ["llm", "embedding", "vector_db", "rerank_cpu"]
 
 
-def llm_cost(settings, model: str, tokens_in: int, tokens_out: int) -> float:
-    pin, pout = settings.price(model)
+def llm_cost(settings, model: str, tokens_in: int, tokens_out: int, price: tuple | None = None) -> float:
+    """USD per 1M tokens → INR. `price` is the answering provider's own rate (set by the LLM gateway)."""
+    pin, pout = price or settings.price(model)
     return (tokens_in * pin + tokens_out * pout) / 1e6 * settings.usd_inr
 
 
@@ -29,7 +30,7 @@ class Meter:
 
     def price(self, s, ingest_cost: float) -> dict:
         return {
-            "llm": sum(llm_cost(s, c["model"], c["in"], c["out"]) for c in self.calls),
+            "llm": sum(llm_cost(s, c["model"], c["in"], c["out"], c.get("price")) for c in self.calls),
             "embedding": self.embed_seconds * s.cpu_inr_per_sec,
             "vector_db": self.vector_ops * s.vector_inr_per_op,
             "rerank_cpu": self.cpu_seconds * s.cpu_inr_per_sec,

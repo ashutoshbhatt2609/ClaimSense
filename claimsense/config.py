@@ -75,6 +75,31 @@ class Settings:
     qdrant_url: str = field(default_factory=lambda: _env("QDRANT_URL", "http://localhost:6333"))
     cache_backend: str = field(default_factory=lambda: _env("CACHE_BACKEND", "memory"))    # memory | redis
     redis_url: str = field(default_factory=lambda: _env("REDIS_URL", "redis://localhost:6379/0"))
+    # Backup provider for the LLM gateway (any OpenAI-compatible API: OpenAI, Groq, Together, OpenRouter, vLLM,
+    # Ollama at http://host:11434/v1). Empty = no backup; if Gemini fails, answers quote the clause.
+    llm_fallback_url: str = field(default_factory=lambda: _env("LLM_FALLBACK_URL", ""))
+    llm_fallback_key: str = field(default_factory=lambda: _env("LLM_FALLBACK_KEY", ""))
+    llm_fallback_name: str = field(default_factory=lambda: _env("LLM_FALLBACK_NAME", "backup"))
+    fallback_model_lite: str = field(default_factory=lambda: _env("FALLBACK_MODEL_LITE", ""))
+    fallback_model_strong: str = field(default_factory=lambda: _env("FALLBACK_MODEL_STRONG", ""))
+    price_fallback_lite: tuple = field(default_factory=lambda: (_f("PRICE_FALLBACK_LITE_IN", 0.15), _f("PRICE_FALLBACK_LITE_OUT", 0.60)))
+    price_fallback_strong: tuple = field(default_factory=lambda: (_f("PRICE_FALLBACK_STRONG_IN", 0.15), _f("PRICE_FALLBACK_STRONG_OUT", 0.60)))
+    llm_hedge_ms: float = field(default_factory=lambda: _f("LLM_HEDGE_MS", 0))       # 0 = no hedged requests
+    # Cache pre-warming after each publish: how many top questions to answer for every grade × city tier (0 = off),
+    # and a hard cap on model calls per warm-up (each call is billed like an employee's question).
+    # Extra name detection on top of the directory and cue words: "off" or "presidio" (needs presidio-analyzer
+    # and a spaCy English model; see requirements-full.txt).
+    pii_ner: str = field(default_factory=lambda: _env("PII_NER", "off").lower())
+    # Delete chats untouched for this many days and anonymise their cost-log rows (0 = keep until deleted).
+    chat_retention_days: int = field(default_factory=lambda: int(_f("CHAT_RETENTION_DAYS", 0)))
+    # Observability. /metrics needs METRICS_TOKEN as a Bearer token (in production it is off without one).
+    metrics_token: str = field(default_factory=lambda: _env("METRICS_TOKEN", ""))
+    otel_endpoint: str = field(default_factory=lambda: _env("OTEL_EXPORTER_OTLP_ENDPOINT", ""))
+    otel_service_name: str = field(default_factory=lambda: _env("OTEL_SERVICE_NAME", "claimsense"))
+    sentry_dsn: str = field(default_factory=lambda: _env("SENTRY_DSN", ""))
+    sentry_traces_rate: float = field(default_factory=lambda: _f("SENTRY_TRACES_SAMPLE_RATE", 0.0))
+    prewarm_questions: int = field(default_factory=lambda: int(_f("PREWARM_QUESTIONS", 20)))
+    prewarm_max_calls: int = field(default_factory=lambda: int(_f("PREWARM_MAX_CALLS", 500)))
     llm_max_concurrency: int = field(default_factory=lambda: int(_f("LLM_MAX_CONCURRENCY", 32)))   # per process
     llm_timeout: float = field(default_factory=lambda: _f("LLM_TIMEOUT_SECONDS", 20))
     mock_llm_latency_ms: float = field(default_factory=lambda: _f("MOCK_LLM_LATENCY_MS", 0))      # load tests only
@@ -127,6 +152,31 @@ class Settings:
         if self.database_url.startswith("sqlite"):
             self.data_dir.mkdir(parents=True, exist_ok=True)
 
+    def scale_advice(self) -> list[str]:
+        """Production settings that work but will hurt at scale or under audit. Printed by `check`, logged at start."""
+        if not self.is_production:
+            return []
+        out = []
+        workers = int(_f("WEB_CONCURRENCY", 1))
+        if self.cache_backend != "redis" and workers > 1:
+            out.append(f"WEB_CONCURRENCY={workers} with CACHE_BACKEND={self.cache_backend}: each worker keeps its own "
+                       "answer cache and rate limits. Use Redis (CACHE_BACKEND=redis, REDIS_URL) for more than one "
+                       "process or instance")
+        if self.embedder == "hash" or self.reranker == "lexical":
+            out.append("EMBEDDER=hash / RERANKER=lexical are the free-plan fallbacks; use bge / cross "
+                       "(addons/deploy/Dockerfile.production) for better search")
+        if self.llm_provider == "gemini" and not self.llm_fallback_url:
+            out.append("No backup model provider (LLM_FALLBACK_URL): if Gemini is down, answers quote the clause")
+        if self.chat_retention_days <= 0:
+            out.append("CHAT_RETENTION_DAYS=0 keeps chats forever; set a period (e.g. 90) for data minimisation")
+        if not self.metrics_token:
+            out.append("METRICS_TOKEN is empty, so /metrics is off: no Prometheus monitoring")
+        peak = workers * (self.db_pool_size + self.db_max_overflow)
+        if self.database_url.startswith("postgres") and peak > 50:
+            out.append(f"Up to {peak} database connections per instance (WEB_CONCURRENCY x (DB_POOL_SIZE + "
+                       "DB_MAX_OVERFLOW)); times the number of instances, keep it under the database's limit")
+        return out
+
     def validate(self) -> list[str]:
         """Problems that must stop a production start."""
         problems = []
@@ -139,31 +189,40 @@ class Settings:
                 problems.append("Set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither")
             if self.llm_provider == "gemini" and not self.gemini_api_key:
                 problems.append("GEMINI_API_KEY is required when LLM_PROVIDER=gemini")
+            if self.llm_fallback_url and not self.fallback_model_lite:
+                problems.append("FALLBACK_MODEL_LITE is required when LLM_FALLBACK_URL is set")
+            if self.metrics_token and len(self.metrics_token) < 24:
+                problems.append("METRICS_TOKEN must be at least 24 characters (or leave it empty to turn /metrics off)")
+            if self.llm_fallback_url and not self.llm_fallback_url.startswith(("https://", "http://")):
+                problems.append("LLM_FALLBACK_URL must start with https:// (or http:// for a private network)")
         return problems
 
 
 @dataclass(frozen=True)
 class Levers:
-    """The four cost levers from the brief. The eval switches them on one at a time."""
+    """The four cost levers from the brief, plus rules answers. The eval switches them on one at a time."""
     cache: bool = True
     routing: bool = True
     retrieval: bool = True
     trimming: bool = True
+    rules: bool = True          # answer plain limit lookups from the limits table, with no model call
 
     @classmethod
     def ladder(cls):
         return [
-            ("Basic RAG", cls(False, False, False, False)),
-            ("+ Cache", cls(True, False, False, False)),
-            ("+ Routing", cls(True, True, False, False)),
-            ("+ Retrieval", cls(True, True, True, False)),
-            ("+ Trimming", cls(True, True, True, True)),
+            ("Basic RAG", cls(False, False, False, False, False)),
+            ("+ Cache", cls(True, False, False, False, False)),
+            ("+ Routing", cls(True, True, False, False, False)),
+            ("+ Retrieval", cls(True, True, True, False, False)),
+            ("+ Trimming", cls(True, True, True, True, False)),
+            ("+ Rules", cls(True, True, True, True, True)),
         ]
 
     @classmethod
     def from_dict(cls, d: dict | None) -> "Levers":
         d = d or {}
-        return cls(**{k: bool(d[k]) for k in ("cache", "routing", "retrieval", "trimming") if k in d})
+        return cls(**{k: bool(d[k]) for k in ("cache", "routing", "retrieval", "trimming", "rules") if k in d})
 
     def to_dict(self) -> dict:
-        return {"cache": self.cache, "routing": self.routing, "retrieval": self.retrieval, "trimming": self.trimming}
+        return {"cache": self.cache, "routing": self.routing, "retrieval": self.retrieval, "trimming": self.trimming,
+                "rules": self.rules}

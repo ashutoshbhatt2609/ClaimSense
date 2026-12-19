@@ -1,16 +1,16 @@
 # ClaimSense extended evaluation
 
-Generated 2026-12-13 02:29.
+Generated 2026-12-19 09:27.
 
 ## Accuracy by test set
 
 | Test set | Conversations | Questions | Correct | Response ms (median / slowest 5%) |
 |---|---|---|---|---|
-| Core (tuned) | 60 | 72 | 98.6% | 12 / 21 |
-| Hard cases | 15 | 15 | 80.0% | 11 / 15 |
-| Held-out (never tuned on) | 13 | 14 | 64.3% | 12 / 17 |
-| Public policy, as uploaded | 11 | 12 | 33.3% | 16 / 20 |
-| Public policy, normalised | 11 | 12 | 83.3% | 15 / 21 |
+| Core (tuned) | 60 | 72 | 98.6% | 6 / 9 |
+| Hard cases | 15 | 15 | 80.0% | 6 / 8 |
+| Held-out (never tuned on) | 13 | 14 | 64.3% | 6 / 8 |
+| Public policy, as uploaded | 11 | 12 | 33.3% | 11 / 14 |
+| Public policy, normalised | 11 | 12 | 100.0% | 9 / 13 |
 
 Model: mock (gemini-2.5-flash-lite / gemini-2.5-flash). Mock model: answers are built from the retrieved clause without a real LLM, so these numbers test retrieval, rules, cache and routing, not a real model's wording. Run with --real for that.
 
@@ -18,11 +18,12 @@ Model: mock (gemini-2.5-flash-lite / gemini-2.5-flash). Mock model: answers are 
 
 | Setup | Correct | Core receipt / conv | Full cost / conv | Variable index | Cache hits | Strong model | Median ms | Slowest 5% ms |
 |---|---|---|---|---|---|---|---|---|
-| Basic RAG | 90.3% | ₹0.0558 | ₹2.1392 | 100 | 0.0% | 88.9% | 7 | 9 |
-| + Cache | 90.3% | ₹0.0352 | ₹2.1185 | 45 | 48.6% | 40.3% | 7 | 12 |
-| + Routing | 90.3% | ₹0.0328 | ₹2.1161 | 39 | 48.6% | 32.6% | 12 | 22 |
-| + Retrieval | 98.6% | ₹0.0225 | ₹2.1058 | 12 | 48.6% | 6.9% | 13 | 21 |
-| + Trimming | 98.6% | ₹0.0210 | ₹2.1043 | 8 | 48.6% | 6.9% | 12 | 21 |
+| Basic RAG | 90.3% | ₹0.0558 | ₹2.1392 | 100 | 0.0% | 88.9% | 8 | 10 |
+| + Cache | 90.3% | ₹0.0352 | ₹2.1185 | 45 | 48.6% | 40.3% | 7 | 11 |
+| + Routing | 90.3% | ₹0.0328 | ₹2.1161 | 39 | 48.6% | 32.6% | 7 | 11 |
+| + Retrieval | 98.6% | ₹0.0225 | ₹2.1058 | 12 | 48.6% | 6.9% | 7 | 11 |
+| + Trimming | 98.6% | ₹0.0210 | ₹2.1043 | 8 | 48.6% | 6.9% | 7 | 10 |
+| + Rules | 98.6% | ₹0.0201 | ₹2.1035 | 6 | 48.6% | 4.2% | 6 | 9 |
 
 2 passes over the set, so repeat questions can hit the cache. Full cost = core receipt + energy + HR support.
 
@@ -30,7 +31,7 @@ Model: mock (gemini-2.5-flash-lite / gemini-2.5-flash). Mock model: answers are 
 
 | Component | ₹ / conversation | Share |
 |---|---|---|
-| Model (LLM) | ₹0.00275 | 0.1% |
+| Model (LLM) | ₹0.00190 | 0.1% |
 | Embeddings (CPU) | ₹0.00000 | 0.0% |
 | Vector search | ₹0.00025 | 0.0% |
 | Retrieval and rerank (CPU) | ₹0.00000 | 0.0% |
@@ -38,7 +39,7 @@ Model: mock (gemini-2.5-flash-lite / gemini-2.5-flash). Mock model: answers are 
 | Infra, amortised | ₹0.01800 | 0.9% |
 | Energy (electricity) | ₹0.00000 | 0.0% |
 | HR support time | ₹2.08333 | 99.0% |
-| Total | ₹2.10433 | 100% |
+| Total | ₹2.10348 | 100% |
 
 Energy: 15.0 W per busy vCPU, ₹8.0/kWh, self-hosted server 0.0 W (0 = cloud; cloud and API prices already include their power). 0.0000 Wh and 0.0000 g CO2 per conversation. HR support: 50% of unanswered questions go to HR, 6.0 min each at ₹500.0/h.
 
@@ -58,7 +59,7 @@ Split of INFRA_INR_PER_MONTH ₹3,000 over 200,000 questions a month (ADDON_INFR
 |  | ₹ / conversation |
 |---|---|
 | HR answers every question | ₹80.00 |
-| ClaimSense, full cost | ₹2.1043 |
+| ClaimSense, full cost | ₹2.1035 |
 | Saving | ₹77.90 (97.4%) |
 
 Assumes 8.0 min of HR time per question at ₹500.0/h. Replace with numbers from a pilot (see the HR pilot page).
@@ -68,9 +69,10 @@ Assumes 8.0 min of HR time per question at ₹500.0/h. Replace with numbers from
 | Model | Share of turns | Correct | Core ₹ / turn |
 |---|---|---|---|
 | cache | 48.6% | 98.6% | ₹0.01500 |
-| gemini-2.5-flash | 6.9% | 90.0% | ₹0.03183 |
-| gemini-2.5-flash-lite | 33.3% | 100.0% | ₹0.01884 |
+| gemini-2.5-flash | 4.2% | 83.3% | ₹0.03090 |
+| gemini-2.5-flash-lite | 27.8% | 100.0% | ₹0.01876 |
 | none | 11.1% | 100.0% | ₹0.01540 |
+| rules | 8.3% | 100.0% | ₹0.01540 |
 
 0 turns escalated from the cheap to the strong model after a failed grounding check. 'none' = answered with no model call (refusal, clarifying question); 'cache' = served from cache.
 
@@ -104,7 +106,7 @@ Personal-data cases also fail if the number is not masked before it reaches the 
 |---|---|---|
 | Grade scheme found | L1..L5 | PL5..PL14 |
 | Clauses found | 5 | 5 |
-| Correct | 33.3% | 83.3% |
+| Correct | 33.3% | 100.0% |
 
 Source: Government of India, Department of Expenditure, OM No. 19030/1/2017-E.IV, 13 July 2017 (7th CPC Travelling Allowance Rules, base rates). As uploaded, 'Pay Level 14' is not recognised as a grade and 'Pay Level 9 to 11' is read as level 9 only; the add-on normaliser rewrites them as PL9 to PL11.
 
@@ -135,6 +137,4 @@ Source: Government of India, Department of Expenditure, OM No. 19030/1/2017-E.IV
 - [p-taxi-11] Can I claim taxi charges for travel within the city on tour? - missing ['50 km']
 - [p-taxi-8] Is an AC taxi reimbursed for local travel on tour? - missing ['non-AC']
 
-**Public (normalised):** 2
-- [p-hotel-7] What is my lodging ceiling on official tour? - missing ['750']
-- [p-food-13] What is the daily limit for food bills on tour? - missing ['1,000']
+**Public (normalised):** 0

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 
 from datetime import timedelta
 
@@ -10,6 +11,10 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 
 from . import audit
 from .assistant.llm import get_llm
+from .assistant.prewarm import Prewarmer
+from .observability import Metrics, service_gauges
+from .pii import Redactor
+from .privacy import apply_retention
 from .assistant.pipeline import Assistant
 from .assistant.state import get_kv
 from .community import seed_channels
@@ -49,11 +54,24 @@ class Services:
         self.ledger = Ledger(self.db)
         self.kb = KnowledgeBase(s, self.db, self.embedder, self.reranker, self.llm)
         self.assistant = Assistant(s, self.kb, self.ledger, self.llm, self.kv)
+        self.prewarm = Prewarmer(s, self.assistant, self.db)
+        self.redactor = Redactor(self._directory_names, s.pii_ner)
+        self.metrics = Metrics()
+        self._stopping = threading.Event()
+        self.metrics.collectors.append(service_gauges(self))
+        self.assistant.metrics = self.metrics
         self.limiter = RateLimiter(self.kv if s.cache_backend == "redis" else None)
+
+    def _directory_names(self) -> list[str]:
+        """Full names of everyone with an account, so the masker can remove them from chat messages."""
+        with self.db.session() as s:
+            return list(s.scalars(select(User.name)))
 
     def startup(self) -> None:
         for problem in self.settings.validate():
             raise RuntimeError(f"Configuration error: {problem}")
+        for advice in self.settings.scale_advice():
+            log.warning("Production advice: %s", advice)
         try:
             self._bootstrap_admin()
             self._seed_demo_employees()
@@ -70,18 +88,34 @@ class Services:
             log.warning("First-start setup skipped in this worker: %s", e.__class__.__name__)
         self.kb.refresh(force=True)
         self.housekeeping()
+        threading.Thread(target=self._housekeeping_loop, name="housekeeping", daemon=True).start()
 
-    def housekeeping(self) -> None:
-        """Delete rows nobody can use any more: expired sign-ins and Google hand-offs, and chat memory untouched
-        for 30 days. Runs at every start; cheap because each delete hits an index."""
+    HOUSEKEEPING_HOURS = 6
+
+    def housekeeping(self) -> dict:
+        """Delete rows nobody can use any more: expired sign-ins and Google hand-offs, chat memory untouched for
+        30 days, and chats older than CHAT_RETENTION_DAYS (their cost rows are anonymised). Runs at start and then
+        every 6 hours; cheap because each delete hits an index."""
         try:
             with self.db.session() as s:
                 now = utcnow()
                 s.execute(delete(AuthSession).where(AuthSession.expires_at < now - timedelta(days=1)))
                 s.execute(delete(OAuthState).where(OAuthState.expires_at < now))
                 s.execute(delete(ConversationState).where(ConversationState.updated_at < now - timedelta(days=30)))
+                kept = apply_retention(s, self.settings.chat_retention_days)
+            if kept["conversations_deleted"] or kept["turns_anonymised"]:
+                log.info("Retention (%d days): %s", self.settings.chat_retention_days, kept)
+            return kept
         except OperationalError as e:
             log.warning("Housekeeping skipped: %s", e.__class__.__name__)
+            return {}
+
+    def _housekeeping_loop(self) -> None:
+        while not self._stopping.wait(self.HOUSEKEEPING_HOURS * 3600):
+            try:
+                self.housekeeping()
+            except Exception:  # noqa: BLE001
+                log.exception("Housekeeping failed")
 
     def _bootstrap_admin(self) -> None:
         st = self.settings
@@ -115,4 +149,6 @@ class Services:
                            employee_code=code, password_hash=hash_password(self.settings.demo_password)))
 
     def shutdown(self) -> None:
+        self.prewarm.stop()
+        self._stopping.set()
         self.db.dispose()

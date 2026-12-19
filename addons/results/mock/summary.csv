@@ -1,22 +1,23 @@
 ﻿Accuracy by test set
 Test set,Conversations,Questions,Correct,Response ms (median / slowest 5%)
-Core (tuned),60,72,98.6%,12 / 21
-Hard cases,15,15,80.0%,11 / 15
-Held-out (never tuned on),13,14,64.3%,12 / 17
-"Public policy, as uploaded",11,12,33.3%,16 / 20
-"Public policy, normalised",11,12,83.3%,15 / 21
+Core (tuned),60,72,98.6%,6 / 9
+Hard cases,15,15,80.0%,6 / 8
+Held-out (never tuned on),13,14,64.3%,6 / 8
+"Public policy, as uploaded",11,12,33.3%,11 / 14
+"Public policy, normalised",11,12,100.0%,9 / 13
 
 Cost ladder (core set)
 Setup,Correct,Core receipt / conv,Full cost / conv,Variable index,Cache hits,Strong model,Median ms,Slowest 5% ms
-Basic RAG,90.3%,₹0.0558,₹2.1392,100,0.0%,88.9%,7,9
-+ Cache,90.3%,₹0.0352,₹2.1185,45,48.6%,40.3%,7,12
-+ Routing,90.3%,₹0.0328,₹2.1161,39,48.6%,32.6%,12,22
-+ Retrieval,98.6%,₹0.0225,₹2.1058,12,48.6%,6.9%,13,21
-+ Trimming,98.6%,₹0.0210,₹2.1043,8,48.6%,6.9%,12,21
+Basic RAG,90.3%,₹0.0558,₹2.1392,100,0.0%,88.9%,8,10
++ Cache,90.3%,₹0.0352,₹2.1185,45,48.6%,40.3%,7,11
++ Routing,90.3%,₹0.0328,₹2.1161,39,48.6%,32.6%,7,11
++ Retrieval,98.6%,₹0.0225,₹2.1058,12,48.6%,6.9%,7,11
++ Trimming,98.6%,₹0.0210,₹2.1043,8,48.6%,6.9%,7,10
++ Rules,98.6%,₹0.0201,₹2.1035,6,48.6%,4.2%,6,9
 
 Full cost receipt per conversation (tuned setup)
 Component,₹ / conversation,Share
-Model (LLM),₹0.00275,0.1%
+Model (LLM),₹0.00190,0.1%
 Embeddings (CPU),₹0.00000,0.0%
 Vector search,₹0.00025,0.0%
 Retrieval and rerank (CPU),₹0.00000,0.0%
@@ -24,7 +25,7 @@ Retrieval and rerank (CPU),₹0.00000,0.0%
 "Infra, amortised",₹0.01800,0.9%
 Energy (electricity),₹0.00000,0.0%
 HR support time,₹2.08333,99.0%
-Total,₹2.10433,100%
+Total,₹2.10348,100%
 
 Infra broken into lines
 Line,₹ / month,₹ / question
@@ -36,15 +37,16 @@ Monitoring,₹150,₹0.00075
 Savings against HR answering by hand
 ,₹ / conversation
 HR answers every question,₹80.00
-"ClaimSense, full cost",₹2.1043
+"ClaimSense, full cost",₹2.1035
 Saving,₹77.90 (97.4%)
 
 Routing (tuned setup)
 Model,Share of turns,Correct,Core ₹ / turn
 cache,48.6%,98.6%,₹0.01500
-gemini-2.5-flash,6.9%,90.0%,₹0.03183
-gemini-2.5-flash-lite,33.3%,100.0%,₹0.01884
+gemini-2.5-flash,4.2%,83.3%,₹0.03090
+gemini-2.5-flash-lite,27.8%,100.0%,₹0.01876
 none,11.1%,100.0%,₹0.01540
+rules,8.3%,100.0%,₹0.01540
 
 Cache safety
 Check,Result
@@ -66,5 +68,5 @@ Real public policy
 ,As uploaded,Normalised
 Grade scheme found,L1..L5,PL5..PL14
 Clauses found,5,5
-Correct,33.3%,83.3%
+Correct,33.3%,100.0%
 

@@ -33,11 +33,45 @@ function setupChrome() {
     h("div", { class: "head" }, h("b", {}, u.name), h("div", { class: "small muted" }, u.email)),
     u.has_password ? h("button", { onclick: () => { pop.classList.add("hidden"); changePassword(); } }, svg("key"), "Change password")
       : h("div", { class: "small muted", style: { padding: "8px 12px" } }, "You sign in with Google"),
+    h("button", { onclick: () => { pop.classList.add("hidden"); myData(); } }, svg("shield"), "Your data"),
     h("button", { onclick: signOut }, svg("logout"), "Sign out"));
   const btn = h("button", { class: "btn", "aria-haspopup": "menu", "aria-label": `Account: ${u.name}`, onclick: (e) => { e.stopPropagation(); pop.classList.toggle("hidden"); } },
     ava(u.name, "sm"), h("span", {}, u.name.split(" ")[0]), svg("updown"));
   document.addEventListener("click", () => pop.classList.add("hidden"));
   $("#menu").append(btn, pop);
+}
+
+// ---------------------------------------------------------------- your data (DPDP Act: access and erasure)
+async function myData() {
+  let days = 0;
+  try { days = (await api.get("/api/me/privacy")).retention_days; } catch { /* shown without the retention line */ }
+  const download = async () => {
+    const data = await api.get("/api/me/export");
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+    const a = h("a", { href: url, download: `claimsense-my-data-${new Date().toISOString().slice(0, 10)}.json` });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast("Your data was downloaded", "ok");
+    return false;                                     // keep the dialog open
+  };
+  const erase = async () => {
+    const sure = await modal({ title: "Delete all your chats?", body: h("p", {},
+      "Every conversation with the assistant is deleted for good, and your name is removed from the cost records. ",
+      "This cannot be undone. Your account and community posts stay."),
+      actions: [{ label: "Cancel", value: false }, { label: "Delete all my chats", kind: "danger solid", value: true }] });
+    if (!sure) return false;
+    const r = await api.del("/api/me/history");
+    newConversation();
+    loadConversations();
+    toast(`Deleted ${r.conversations_deleted} conversation${r.conversations_deleted === 1 ? "" : "s"}`, "ok");
+    return true;
+  };
+  await modal({ title: "Your data", body: h("div", { class: "stack" },
+    h("p", {}, "Phone, PAN, Aadhaar, bank, card and ID numbers, addresses and people's names are removed from your messages before they are stored or sent to the AI model. The model never learns who is asking."),
+    h("p", {}, days > 0 ? `Chats are deleted automatically after ${days} days without activity.` : "Your chats are kept until you delete them."),
+    h("p", { class: "small muted" }, "You can download everything ClaimSense holds about you, or delete all your chats now.")),
+    actions: [{ label: "Delete all my chats", kind: "danger", onClick: erase },
+              { label: "Download my data", kind: "primary", onClick: download }] });
 }
 
 // ---------------------------------------------------------------- conversations
@@ -116,7 +150,7 @@ function askHrButton(r) {
   } }, svg("lifebuoy"), "Ask HR");
 }
 
-function addBot(r) {
+function addBot(r, { typeOut = false } = {}) {
   const meta = h("div", { class: "meta" });
   for (const c of r.citations || []) {
     meta.append(h("button", { class: "cite", title: `${c.title}${c.document ? " · " + c.document : ""}`, onclick: () => showClause(c.id) },
@@ -136,8 +170,63 @@ function addBot(r) {
     meta.append(fb);
   }
   if (r.message_id && (r.type === "refuse" || r.type === "fallback")) meta.append(askHrButton(r));
-  log.append(h("div", { class: `msg bot ${r.type || "answer"}` }, h("div", { class: "bubble" }, r.answer), meta));
+  const bubble = h("div", { class: "bubble" }, typeOut ? "" : r.answer);
+  log.append(h("div", { class: `msg bot ${r.type || "answer"}` }, bubble, meta));
   log.scrollTop = log.scrollHeight;
+  if (typeOut) typeInto(bubble, r.answer, meta);
+}
+
+// Reveal a verified answer a few words at a time (about a second at most); instant for reduced-motion users.
+function typeInto(el, text, meta) {
+  const words = String(text || "").split(/(\s+)/);
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches || words.length < 6) { el.textContent = text; return; }
+  meta.style.visibility = "hidden";
+  const step = Math.max(1, Math.ceil(words.length / 40));      // at most ~40 frames
+  let i = 0;
+  const tick = () => {
+    i = Math.min(words.length, i + step);
+    el.textContent = words.slice(0, i).join("");
+    log.scrollTop = log.scrollHeight;
+    if (i < words.length) setTimeout(tick, 25);
+    else meta.style.visibility = "";
+  };
+  tick();
+}
+
+const STAGES = { received: "Reading your question…", searching: "Searching the policies…",
+                 writing: "Writing the answer…", checking: "Checking every number against the policy…" };
+
+// Ask over server-sent events: progress while it works, then the verified answer. Returns null if streaming is
+// not available (old browser, a proxy that buffers), so the caller can use the plain endpoint instead.
+async function askStreaming(q, onStage) {
+  if (!window.ReadableStream || !window.TextDecoder) return null;
+  let res;
+  try { res = await api.post("/api/chat/stream", { message: q, conversation_id: state.conv }, { raw: true }); }
+  catch { return null; }
+  if (!res.ok) {
+    const data = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
+    if (res.status === 401) { location.href = "/login?next=/app"; }
+    throw new Error((data && data.detail) || `Request failed (${res.status})`);
+  }
+  if (!res.headers.get("content-type")?.includes("text/event-stream")) return null;
+  const reader = res.body.getReader(), dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let cut;
+    while ((cut = buf.indexOf("\n\n")) >= 0) {
+      const block = buf.slice(0, cut); buf = buf.slice(cut + 2);
+      const ev = /^event: (.+)$/m.exec(block)?.[1], data = /^data: (.*)$/m.exec(block)?.[1];
+      if (!ev || data === undefined) continue;          // keep-alive comments
+      const d = JSON.parse(data);
+      if (ev === "stage") onStage(d);
+      else if (ev === "answer") return d;
+      else if (ev === "error") throw new Error(d.detail);
+    }
+  }
+  throw new Error("The connection closed before the answer arrived. Please try again.");
 }
 
 async function showClause(id) {
@@ -158,11 +247,14 @@ async function send(text) {
   $("#send").disabled = true;
   input.value = ""; autosize();
   const mine = addUser(q);
-  const typing = h("div", { class: "msg bot" }, h("div", { class: "bubble typing", "aria-label": "Assistant is typing" }, h("i"), h("i"), h("i")));
+  const stage = h("span", { class: "stage", "aria-live": "polite" });
+  const typing = h("div", { class: "msg bot" }, h("div", { class: "bubble typing", "aria-label": "Assistant is working" }, h("i"), h("i"), h("i"), stage));
   log.append(typing);
   log.scrollTop = log.scrollHeight;
   try {
-    const r = await api.post("/api/chat", { message: q, conversation_id: state.conv });
+    let streamed = true;
+    let r = await askStreaming(q, (d) => { if (STAGES[d.stage]) stage.textContent = STAGES[d.stage]; });
+    if (!r) { streamed = false; r = await api.post("/api/chat", { message: q, conversation_id: state.conv }); }
     typing.remove();
     if (r.redacted?.length) {                // show exactly what was processed and stored
       mine.querySelector(".bubble").textContent = r.question;
@@ -170,7 +262,7 @@ async function send(text) {
     }
     const isNew = !state.conv;
     state.conv = r.conversation_id;
-    addBot(r);
+    addBot(r, { typeOut: streamed });
     if (isNew) loadConversations();
   } catch (e) {
     typing.remove();

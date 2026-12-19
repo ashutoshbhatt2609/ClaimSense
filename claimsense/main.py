@@ -5,13 +5,14 @@
 from __future__ import annotations
 
 import logging
+import secrets
 import time
 import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from sqlalchemy import text
@@ -21,6 +22,7 @@ from . import __version__
 from .api import access, admin, auth, community, employee, google
 from .api.deps import session_from_cookie
 from .config import Settings, load_dotenv
+from .observability import setup_sentry, setup_tracing
 from .security import SECURITY_HEADERS
 from .services import Services
 
@@ -32,6 +34,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         load_dotenv()
         settings = Settings()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    setup_sentry(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -67,6 +70,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # Revalidate on every load (cheap 304s via ETag), so a new deploy is picked up immediately.
             response.headers.setdefault("Cache-Control", "no-cache")
         response.headers["X-Request-ID"] = rid
+        svc = getattr(request.app.state, "services", None)
+        if svc is not None:
+            # Route templates ("/api/admin/kb/versions/{version_id}/activate"), never raw paths: bounded labels.
+            route = getattr(request.scope.get("route"), "path", None) or "unmatched"
+            took = time.perf_counter() - t0
+            svc.metrics.http.inc(request.method, route, str(response.status_code))
+            svc.metrics.http_seconds.observe(took, route)
         if request.url.path.startswith("/api/"):
             log.info("%s %s %s %.0fms rid=%s", request.method, request.url.path, response.status_code,
                      (time.perf_counter() - t0) * 1000, rid)
@@ -100,6 +110,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise exc
         log.exception("Unhandled error on %s %s", request.method, request.url.path)
         return JSONResponse({"detail": "Something went wrong on our side. Please try again."}, status_code=500)
+
+    setup_tracing(app, settings)
 
     app.include_router(auth.router)
     app.include_router(google.router)
@@ -162,6 +174,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             s.execute(text("SELECT 1"))
         snap = svc.kb.current()
         return {"ok": True, "kb_version": snap.version, "clauses": len(snap.clauses)}
+
+    @app.get("/metrics", include_in_schema=False)
+    def metrics(request: Request):
+        """Prometheus metrics. Needs `Authorization: Bearer <METRICS_TOKEN>`; off in production without a token."""
+        token = settings.metrics_token
+        if not token:
+            if settings.is_production:
+                raise HTTPException(404, "Not Found")
+        else:
+            sent = request.headers.get("authorization", "")
+            if not secrets.compare_digest(sent.encode(), f"Bearer {token}".encode()):
+                raise HTTPException(401, "Metrics need the METRICS_TOKEN bearer token",
+                                    headers={"WWW-Authenticate": "Bearer"})
+        return PlainTextResponse(request.app.state.services.metrics.render(),
+                                 media_type="text/plain; version=0.0.4; charset=utf-8")
 
     return app
 

@@ -60,6 +60,19 @@ Set both Google values or neither. Only people HR has added (invited or imported
 | `MAX_UPLOAD_MB` | `15` | Largest policy file HR can upload |
 | `KB_REFRESH_SECONDS` | `5` | How fast every worker picks up a publish or rollback |
 | `MODEL_LITE` / `MODEL_STRONG` | `gemini-2.5-flash-lite` / `gemini-2.5-flash` | Cheap model for most questions, and the stronger model it escalates to. Check the current model names in Google AI Studio |
+| `LLM_FALLBACK_URL` | empty | Backup model provider for the LLM gateway: any OpenAI-compatible API, e.g. `https://api.openai.com/v1`, `https://api.groq.com/openai/v1`, or a self-hosted vLLM/Ollama `http://host:11434/v1`. Empty = no backup (answers quote the clause if Gemini fails). The backup receives the same masked prompt, so sign a data processing agreement with it |
+| `LLM_FALLBACK_KEY` | empty | The backup provider's API key (leave empty for Ollama on a private network). Secret: set it yourself, never commit it |
+| `LLM_FALLBACK_NAME` | `backup` | Name shown to HR in Cost optimisation → Runtime |
+| `FALLBACK_MODEL_LITE` / `FALLBACK_MODEL_STRONG` | empty | The backup's model for simple and hard questions (strong defaults to lite). Required when `LLM_FALLBACK_URL` is set |
+| `PRICE_FALLBACK_LITE_IN/_OUT`, `PRICE_FALLBACK_STRONG_IN/_OUT` | `0.15` / `0.60` | Backup prices in USD per 1M tokens, so answers it writes are costed exactly |
+| `LLM_HEDGE_MS` | `0` | If set (e.g. `2500`), a request the primary hasn't answered within this many ms is also sent to the backup and the first good reply wins. Costs a little more; cuts slow answers |
+| `CHAT_RETENTION_DAYS` | `0` | Delete chats with no activity for this many days (e.g. `90`) and anonymise their cost-log rows; checked at start and every 6 hours. `0` = keep until the employee or HR deletes them. Employees can always download or delete their own data from the account menu |
+| `METRICS_TOKEN` | empty | Turns on `/metrics` (Prometheus format) for scrapers that send `Authorization: Bearer <token>`. At least 24 random characters; set it yourself. Empty = `/metrics` is off in production (open in development) |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_SERVICE_NAME` | empty / `claimsense` | Send request traces to an OpenTelemetry collector (Grafana Cloud, Honeycomb, Jaeger…). Needs `pip install opentelemetry-sdk opentelemetry-exporter-otlp opentelemetry-instrumentation-fastapi`; other `OTEL_*` variables (headers for an API key) are read by the exporter |
+| `SENTRY_DSN` / `SENTRY_TRACES_SAMPLE_RATE` | empty / `0` | Report unhandled errors to Sentry (needs `pip install sentry-sdk`). Request bodies, cookies, headers, query strings and user details are never sent |
+| `PII_NER` | `off` | `presidio` adds Microsoft Presidio name detection on top of the built-in masking (directory names, cue words, addresses, IDs). Needs `pip install presidio-analyzer` and `python -m spacy download en_core_web_lg` (about 600 MB, so not in the free Docker image). If missing, the app logs a warning and keeps the built-in masking |
+| `PREWARM_QUESTIONS` | `20` | After each publish or rollback, answer this many top questions (most asked in the last 30 days, then the starter questions) for every grade × city tier in the background, so the first employee in each group gets a cached answer. `0` = off. Works across workers only with `CACHE_BACKEND=redis`. Also `python -m claimsense prewarm` |
+| `PREWARM_MAX_CALLS` | `500` | Hard cap on model calls per warm-up (each is billed like an employee question; rules answers and cache hits are free) |
 | `LLM_ANNOTATION` | `1` | Let the model help tag uploaded documents (counted as ingestion cost) |
 | `EMBEDDER` / `RERANKER` | `auto` | `hash` / `lexical` are the free local fallbacks. `bge` / `cross` need `requirements-full.txt` |
 | `VECTOR_BACKEND` / `QDRANT_URL` | `memory` | `qdrant` for very large policy libraries |

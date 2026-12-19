@@ -143,7 +143,17 @@ If you don't need to keep the data, do nothing: create a new free database, set 
 
 # Paid deployment
 
-The recommended paid route is **Render**: one Blueprint creates the web service, a managed PostgreSQL database and a Redis-compatible cache, with HTTPS included. It takes about 15 minutes. You need a GitHub account, a Render account, a Google Cloud project (for Google sign-in) and a Gemini API key (for real answers).
+The recommended paid route is **Render** with the production Blueprint, `addons/deploy/render-production.yaml`. One Blueprint creates everything below, with HTTPS included. It takes about 20 minutes. You need a GitHub account, a Render account with a payment method, a Google Cloud project (for Google sign-in) and a Gemini API key (for real answers).
+
+| Piece | What the Blueprint creates | Why |
+|---|---|---|
+| Web service | 2 always-on instances, **Standard** (2 GB each), 2 workers each, built from `addons/deploy/Dockerfile.production` | No sleeping; no downtime during deploys or if one instance fails; room for the neural search models |
+| Search models | bge-small embeddings + MiniLM cross-encoder, baked into the image | Better search than the free fallbacks; no download at start-up |
+| Database | Managed **Postgres 16**, `basic-1gb`, private network only | Daily backups and point-in-time recovery on paid plans |
+| Cache | Render **Key Value** (Redis-compatible), `starter`, private network only | One answer cache and one set of rate limits shared by every instance; pre-warming fills it for all of them |
+| Settings | `CHAT_RETENTION_DAYS=90`, a generated `METRICS_TOKEN`, `PREWARM_QUESTIONS=20`, database connections capped at 80 | Privacy, monitoring and safe connection use from day one |
+
+Render shows the monthly total before it creates anything; check render.com/pricing. Nothing in the free Blueprint changes, so you can keep a free demo running next to production.
 
 ## 1. Put the code on GitHub
 
@@ -160,13 +170,14 @@ git push -u origin main
 
 ## 2. Create the service on Render
 
-1. In the Render dashboard choose **New → Blueprint**, pick the repository and set **Blueprint Path** to `addons/deploy/render-free.yaml`. After it is created, upgrade the web service (for example to **Starter**) and the database to paid plans from their **Settings** pages, and add a Render **Key Value** (Redis) instance with `CACHE_BACKEND=redis` and `REDIS_URL` set to its internal URL. (The separate paid Blueprint was removed.)
+1. In the Render dashboard choose **New → Blueprint**, pick the repository and set **Blueprint Path** to `addons/deploy/render-production.yaml`.
 2. Fill in the values it asks for:
    - `ADMIN_EMAIL`: the first HR admin (for example your work Google address).
    - `ADMIN_NAME`: their display name.
    - `ADMIN_PASSWORD`: leave empty if you will use Google sign-in. Otherwise use 10+ characters with letters and numbers; it must be changed at first sign-in.
    - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_ALLOWED_DOMAINS`: see step 3. You can add them later.
    - `GEMINI_API_KEY`: from https://aistudio.google.com/apikey.
+   - Optional: `LLM_FALLBACK_URL`, `LLM_FALLBACK_KEY`, `FALLBACK_MODEL_LITE` for a backup model provider (for example Groq or OpenAI); `SENTRY_DSN` for error reports. Leave them empty to skip.
 3. Click **Apply**. Render builds the Docker image, creates Postgres and the cache, and starts the app. The health check is `/ready`.
 4. Open the service URL, for example `https://claimsense.onrender.com`. Render tells the app its own address (`RENDER_EXTERNAL_URL`), so you only need `PUBLIC_URL` if you add a custom domain.
 
@@ -197,11 +208,39 @@ In the service's **Shell** tab on Render, run `python -m claimsense check --live
 3. Review the extracted clauses, then **Review and publish**.
 4. **Employees**: add people or import a roster (CSV/XLSX with `email, name, grade, city, department, employee_code, role`). They sign in with Google, or with the activation link you send them.
 
-## 5. Costs and limits on Render
+## 5. Running it in production
 
-- The `starter` web service and `basic-256mb` Postgres are small paid plans. The `free` web plan works for a demo but sleeps when idle.
-- Conversation memory is stored in the database, so any number of processes or instances is safe. Add Redis (`CACHE_BACKEND=redis`, `REDIS_URL`; the Blueprint does) so the answer cache and rate limits are shared too; without it each process keeps its own.
-- Back up the database: Render Postgres has point-in-time recovery on paid plans.
+**Monitoring.**
+- Point an uptime monitor (UptimeRobot, Better Stack) at `https://<your-url>/ready` every minute. It checks the database and that a policy version is loaded. Use `/health` only for "is the process up".
+- Prometheus or Grafana Cloud can scrape `/metrics` with the header `Authorization: Bearer <METRICS_TOKEN>` (the value is in Render → Environment). Useful alerts:
+  - `claimsense_llm_provider_circuit_open == 1`: a model provider is paused;
+  - a rising `claimsense_grounding_failures_total`;
+  - p95 of `claimsense_chat_turn_seconds` above 2.5 s.
+- Each instance reports its own numbers, so add them up in the dashboard.
+
+**Scaling.**
+- Instances are stateless: conversation memory and sessions are in Postgres, and the cache and rate limits are in Key Value. Add instances in Render → Settings → Scaling, or turn on autoscaling.
+- Each new instance can open up to 40 database connections (2 workers × (10 + 10)). Above about 100 in total, move to a bigger database plan or put PgBouncer in front.
+- A publish reaches every instance within `KB_REFRESH_SECONDS` (5 s).
+
+**Backups and recovery.**
+- Paid Render Postgres keeps daily backups with point-in-time recovery.
+- Before a big policy change, you can also keep your own copy: in Render → the database → **Connect**, copy the external URL and run `pg_dump "<url>" > claimsense-backup.sql` from your computer (needs the PostgreSQL client tools).
+- Restoring a database snapshot brings back policies, users and chats together.
+
+**Deploys.**
+- With 2 instances, Render replaces them one at a time and only sends traffic to a new one once `/ready` passes, so a deploy causes no downtime.
+- A bad release can be rolled back from the service's **Events** page.
+
+**What `check` warns about.** Run `python -m claimsense check --live` in the Shell tab after every configuration change. Besides hard problems, it now prints production advice, for example:
+- a memory cache with more than one worker;
+- the free search fallbacks;
+- no backup model provider;
+- no retention period;
+- no metrics token;
+- a database connection total that is too high.
+
+The same advice is logged when the app starts.
 
 ## Other ways to host
 
@@ -218,4 +257,7 @@ In the service's **Shell** tab on Render, run `python -m claimsense check --live
 - [ ] `LLM_PROVIDER=gemini` with a key, plus an eval run with it: `python -m eval.run_eval`
 - [ ] Google sign-in tested with an HR account and an employee account
 - [ ] Prices in the environment (`PRICE_*`, `USD_INR`) match current Gemini pricing
-- [ ] Database backups turned on
+- [ ] Database backups turned on (automatic on paid Render Postgres)
+- [ ] Uptime monitor on `/ready`, and `/metrics` scraped with `METRICS_TOKEN`
+- [ ] `python -m claimsense check --live` shows no problems, and the production advice is either acted on or understood
+- [ ] `CHAT_RETENTION_DAYS` agreed with HR and legal (the Blueprint sets 90)

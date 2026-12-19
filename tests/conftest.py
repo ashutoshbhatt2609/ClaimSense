@@ -24,6 +24,7 @@ def make_settings(tmp_path: Path) -> Settings:
     s.admin_email, s.admin_password = ADMIN
     s.demo_password = EMPLOYEE_PASSWORD
     s.seed_sample_policies, s.kb_refresh_seconds, s.cookie_secure = True, 0.0, False
+    s.prewarm_questions = 0          # no background threads in tests; test_prewarm turns it on
     return s
 
 
