@@ -25,9 +25,10 @@ from sqlalchemy.orm import Session
 from .. import audit
 from ..costs import llm_cost
 from ..db import Database, utcnow
-from ..models import ClauseRow, ConfigEntry, Document, DocumentFile, KBVersion
+from ..models import ClauseRow, ConfigEntry, Document, KBVersion
 from ..rag.retrieval import PolicyIndex
 from ..rag.store import get_store
+from ..storage import BlobStore
 from .annotate import annotate, extract_limits, limit_conflicts, llm_annotate
 from .clause import Clause
 from .extract import SUPPORTED, ExtractionError, extract
@@ -92,7 +93,10 @@ class Snapshot:
 
 
 class KnowledgeBase:
-    def __init__(self, settings, db: Database, embedder, reranker, llm):
+    def __init__(self, settings, db: Database, embedder, reranker, llm, blobs=None):
+        self.blobs = blobs or BlobStore(settings)
+        self.budget = None                   # budget.Budget, set by Services
+        self.cache_epoch = 0                 # goes up when HR marks an answer wrong; part of every cache key
         self.s, self.db, self.embedder, self.reranker, self.llm = settings, db, embedder, reranker, llm
         self._lock = threading.RLock()
         self._checked = 0.0
@@ -124,6 +128,7 @@ class KnowledgeBase:
     def _refresh_locked(self, force: bool) -> None:
         self._checked = time.monotonic()
         with self.db.session() as s:
+            self.cache_epoch = int(self.get_config(s, "cache_epoch").get("n", 0))
             active_id = s.scalar(select(KBVersion.id).where(KBVersion.is_active).order_by(KBVersion.id.desc()).limit(1))
             if active_id is None or (not force and active_id == self._snap.id):
                 return
@@ -142,6 +147,12 @@ class KnowledgeBase:
     @staticmethod
     def _active_row(s: Session) -> KBVersion | None:
         return s.scalars(select(KBVersion).where(KBVersion.is_active).order_by(KBVersion.id.desc())).first()
+
+    def forget_cached_answers(self, s: Session, actor=None) -> None:
+        """Stop serving every answer cached so far. Other instances follow within KB_REFRESH_SECONDS."""
+        n = int(self.get_config(s, "cache_epoch").get("n", 0)) + 1
+        self.set_config(s, "cache_epoch", {"n": n}, actor)
+        self.cache_epoch = n
 
     # =========================================================== config
     @staticmethod
@@ -173,8 +184,7 @@ class KnowledgeBase:
         dup = s.scalars(select(Document).where(Document.sha256 == sha, Document.status != "archived")).first()
         if dup:
             raise ValueError(f"This file is already uploaded as “{dup.title}”")
-        if s.get(DocumentFile, sha) is None:
-            s.add(DocumentFile(sha256=sha, content=data, size_bytes=len(data)))
+        self.blobs.put(s, sha, data)
         doc = Document(filename=name, stored_path=f"db:{sha}", sha256=sha, file_type=ext.lstrip("."),
                        size_bytes=len(data), title=Path(name).stem[:200], code="DOC", policy=_slug(Path(name).stem),
                        status="processing", uploaded_by=getattr(actor, "id", None))
@@ -186,16 +196,15 @@ class KnowledgeBase:
                      {"filename": name, "status": doc.status, "clauses": len(doc.clauses)})
         return doc
 
-    @staticmethod
-    def file_bytes(s: Session, doc: Document) -> bytes | None:
-        """Original upload. New uploads live in the database; older installs may still have them on disk."""
-        row = s.get(DocumentFile, doc.sha256)
-        if row is not None:
-            return row.content
+    def file_bytes(self, s: Session, doc: Document) -> bytes | None:
+        """Original upload. Very old installs may still have it as a plain file on disk."""
+        data = self.blobs.get(s, doc.sha256)
+        if data is not None:
+            return data
         path = Path(doc.stored_path)
         if not doc.stored_path.startswith("db:") and path.is_file():
             data = path.read_bytes()
-            s.add(DocumentFile(sha256=doc.sha256, content=data, size_bytes=len(data)))   # migrate on first read
+            self.blobs.put(s, doc.sha256, data)                                          # migrate on first read
             doc.stored_path = f"db:{doc.sha256}"
             return data
         return None
@@ -263,7 +272,8 @@ class KnowledgeBase:
 
         labels = [annotate(sec, params) for sec in parsed.sections]
         method, cost = ("structured" if parsed.structured else "rules"), 0.0
-        if not parsed.structured and self.s.llm_annotation and self.s.llm_provider != "mock":
+        if not parsed.structured and self.s.llm_annotation and self.s.llm_provider != "mock" \
+                and (self.budget is None or self.budget.allows_model()):
             llm_labels, usage = llm_annotate(parsed.sections, params, self.llm, self.s.model_lite)
             if usage:
                 cost = llm_cost(self.s, usage["model"], usage["in"], usage["out"])

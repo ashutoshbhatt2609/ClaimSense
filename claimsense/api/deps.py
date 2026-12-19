@@ -12,13 +12,26 @@ from ..db import utcnow
 from ..models import AuthSession, User
 from ..security import SESSION_COOKIE, token_hash
 from ..services import Services
+from ..tenants import UnknownTenant
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 PASSWORD_CHANGE_ALLOWED = {"/api/auth/me", "/api/auth/logout", "/api/auth/change-password"}
 
 
 def services(request: Request) -> Services:
-    return request.app.state.services
+    """The company this request is for: the only one on a single-company deployment, else chosen by address."""
+    svc = getattr(request.state, "company", None)
+    if svc is None:
+        registry = getattr(request.app.state, "tenants", None)
+        if registry is None:
+            svc = request.app.state.services
+        else:
+            try:
+                svc = registry.for_host(request.headers.get("host"))
+            except UnknownTenant:
+                raise HTTPException(404, "No company uses this address") from None
+        request.state.company = svc
+    return svc
 
 
 def get_db(request: Request) -> Iterator[Session]:

@@ -10,6 +10,7 @@ const root = $("#page");
 const ROUTES = [
   ["overview", "Overview", "home"], ["documents", "Policy documents", "doc"], ["parameters", "Policy parameters", "sliders"],
   ["employees", "Employees", "users"], ["announcements", "Announcements", "megaphone"], ["community", "Community", "hash"],
+  ["reviews", "Answer reviews", "thumbdown"],
   ["console", "Test console", "flask"], ["optimisation", "Cost optimisation", "gauge"], ["audit", "Audit log", "list"],
 ];
 const COMPONENT_LABELS = { llm: "LLM tokens", embedding: "Embeddings", vector_db: "Vector DB", rerank_cpu: "Retrieval + rerank",
@@ -61,6 +62,10 @@ async function refreshRequestCount() {
     const link = $('#nav a[data-route="employees"]');
     link?.querySelector(".pill-count")?.remove();
     if (c.pending) link?.append(countPill(c.pending, "access requests waiting"));
+    const r = await api.get("/api/admin/reviews/count");
+    const rl = $('#nav a[data-route="reviews"]');
+    rl?.querySelector(".pill-count")?.remove();
+    if (r.open) rl?.append(countPill(r.open, "answers to review"));
   } catch { /* the badge is optional */ }
 }
 
@@ -86,7 +91,7 @@ async function route() {
   document.querySelectorAll("#nav a[data-route]").forEach((a) => a.classList.toggle("active", a.dataset.route === id));
   const activeLink = document.querySelector("#nav a.active");
   if (activeLink && matchMedia("(max-width: 900px)").matches) activeLink.scrollIntoView({ block: "nearest", inline: "center" });
-  const fn = { overview, documents, parameters, employees, announcements: announcementsPage, community: communityPage,
+  const fn = { overview, documents, parameters, employees, announcements: announcementsPage, community: communityPage, reviews: reviewsPage,
     console: consolePage, optimisation, audit }[id] || overview;
   const token = (S.routeToken = (S.routeToken || 0) + 1);
   clear(root).append(loader());
@@ -170,6 +175,11 @@ async function overview(page) {
       seg([[7, "7 days"], [30, "30 days"], [null, "All time"]], days, (v) => { days = v; }));
     const st = await api.get(`/api/admin/stats?run=${run}${days ? "&days=" + days : ""}`);
     clear(body);
+    if (["warning", "exhausted"].includes(st.budget.state)) body.append(h("div", { class: `alert ${st.budget.state === "exhausted" ? "bad" : "warn"}`, role: "status" }, h("div", {},
+      h("b", {}, st.budget.state === "exhausted" ? "This month's AI budget is used up. " : `${pct(st.budget.used)} of this month's AI budget is used. `),
+      `${inr(st.budget.spent_inr, 2)} of ${inr(st.budget.budget_inr, 2)}. `,
+      st.budget.state === "exhausted" ? "Employees still get saved answers, limits and quoted clauses until next month. Ask your ClaimSense operator to raise the budget for full answers."
+        : "At 100%, employees get saved answers, limits and quoted clauses only.")));
     const fbTotal = st.feedback.helpful + st.feedback.not_helpful;
     body.append(h("div", { class: "kpis" },
       kpi(inr(st.cost_per_conversation), "Cost per conversation", `${num(st.conversations)} conversations`, true),
@@ -788,6 +798,10 @@ async function optimisation(page) {
           : st.runtime.prewarm.running ? "running now"
           : st.runtime.prewarm.last ? `${st.runtime.prewarm.last.version}: ${num(st.runtime.prewarm.last.questions)} questions × ${num(st.runtime.prewarm.last.scopes)} grade/tier scopes, ${num(st.runtime.prewarm.last.stored)} answers stored (${num(st.runtime.prewarm.last.rules)} from rules), ${num(st.runtime.prewarm.last.llm_calls)} model calls, ${inr(st.runtime.prewarm.last.cost_inr, 2)}` + (st.runtime.prewarm.last.stopped ? ` · stopped: ${st.runtime.prewarm.last.stopped}` : "")
           : `on: top ${num(st.runtime.prewarm.questions)} questions after each publish`,
+        "Monthly AI budget": st.budget.state === "off" ? `no limit (${inr(st.budget.spent_inr, 2)} spent this month)`
+          : `${inr(st.budget.spent_inr, 2)} of ${inr(st.budget.budget_inr, 2)} (${pct(st.budget.used)})`,
+        "Policy files": `${{ db: "in the database", disk: "on disk", s3: "S3 storage", gcs: "Google Cloud Storage" }[st.runtime.files.storage]}, ${st.runtime.files.encrypted ? "encrypted with this company's own key" : "no separate encryption key"}`,
+        ...(st.runtime.rollout ? { "New model trial": `${st.runtime.rollout.mode} on ${st.runtime.rollout.percent}% of conversations: ${st.runtime.rollout.model}, ${num(st.runtime.rollout.answers)} answers, ${pct(st.runtime.rollout.grounded)} passed the grounding check${st.runtime.rollout.stopped ? " · stopped: too many failures" : ""}` } : {}),
         "Background jobs": st.runtime.jobs.mode === "inline" ? "off (JOB_MODE=inline: files are read during the upload)"
           : `${st.runtime.jobs.workers ? `${num(st.runtime.jobs.workers)} worker(s) per instance` : "separate worker service"} · ${num(st.runtime.jobs.queued)} waiting, ${num(st.runtime.jobs.running)} running, ${num(st.runtime.jobs.failed)} failed`,
       }).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
@@ -939,8 +953,80 @@ async function communityPage(page) {
   await c.ready;
 }
 
+// ================================================================ answer reviews
+const REVIEW_REASON = { not_helpful: ["warn", "Rated not helpful"], fallback: ["bad", "Answer withheld"] };
+const REVIEW_STATUS = { corrected: ["bad", "Wrong, now a test case"], fine: ["ok", "Answer was right"], dismissed: ["", "Dismissed"] };
+
+async function reviewsPage(page) {
+  let status = "open";
+  const tools = h("div", { class: "toolbar" }), list = h("div", { class: "stack" });
+  const exportBtn = h("button", { class: "btn", onclick: async () => {
+    try {
+      const res = await fetch("/api/admin/reviews/test-cases");
+      if (!res.ok) throw new Error("The test cases could not be downloaded");
+      download("claimsense-reviewed-cases.jsonl", await res.text(), "application/x-ndjson");
+    } catch (e) { toast(e.message, "bad"); }
+  } }, svg("down"), "Export test cases");
+  page.append(header("Answer reviews", "Answers employees rated not helpful, and answers the assistant withheld because it could not back them with a clause. Questions are shown with personal details already removed.", exportBtn), tools, list);
+
+  async function draw() {
+    const r = await api.get(`/api/admin/reviews?status=${status}`);
+    exportBtn.disabled = !r.test_cases;
+    clear(tools).append(h("div", { class: "seg" }, [["open", `To review (${num(r.open)})`], ["done", "Reviewed"]].map(([v, l]) =>
+      h("button", { class: v === status ? "on" : "", onclick: () => { status = v; draw(); } }, l))));
+    clear(list);
+    if (!r.items.length) {
+      list.append(h("div", { class: "card" }, h("div", { class: "empty" }, h("b", {}, status === "open" ? "Nothing to review" : "No reviews yet"),
+        status === "open" ? "Answers appear here when an employee rates one not helpful." : "Reviewed answers are listed here.")));
+      return;
+    }
+    for (const it of r.items) {
+      const close = async (decision, msg) => {
+        try { await api.post(`/api/admin/reviews/${it.id}`, { decision }); toast(msg, "ok"); await draw(); refreshRequestCount(); }
+        catch (e) { toast(e.message, "bad"); }
+      };
+      const about = [it.grade && `Grade ${it.grade}`, it.city, it.citations.length ? `cited ${it.citations.join(", ")}` : "no clause cited", when(it.created_at)].filter(Boolean).join(" · ");
+      list.append(h("div", { class: "card" }, h("div", { class: "card-b stack" },
+        h("div", { class: "toolbar" }, badge(...REVIEW_REASON[it.reason]), it.status !== "open" ? badge(...REVIEW_STATUS[it.status]) : null, h("span", { class: "small muted" }, about)),
+        h("div", {}, h("b", {}, it.question || "(question no longer stored)"), it.answer ? h("p", {}, it.answer) : null),
+        it.status === "open"
+          ? h("div", { class: "toolbar" },
+            h("button", { class: "btn sm primary", onclick: async () => { if (await correctDialog(it, r.clauses)) { await draw(); refreshRequestCount(); } } }, "Answer is wrong"),
+            h("button", { class: "btn sm", onclick: () => close("fine", "Marked as right") }, "Answer is right"),
+            h("button", { class: "btn sm ghost", onclick: () => close("dismissed", "Dismissed") }, "Dismiss"))
+          : h("p", { class: "small muted" }, [it.expected.type && `Should have ${{ answer: `answered from ${(it.expected.clauses || []).join(", ")}`, refuse: "said it is not in the policy", clarify: "asked for a missing detail" }[it.expected.type]}`,
+            it.note, it.resolved_by && `${it.resolved_by}, ${dateTime(it.resolved_at)}`].filter(Boolean).join(" · ")))));
+    }
+  }
+  await draw();
+}
+
+async function correctDialog(it, clauses) {
+  const err = h("div");
+  const type = h("select", { class: "input", onchange: () => only.classList.toggle("hidden", type.value !== "answer") },
+    [["answer", "Answer from a clause"], ["refuse", "Say it is not in the policy"], ["clarify", "Ask for a missing detail"]].map(([v, l]) => h("option", { value: v }, l)));
+  const clause = h("select", { class: "input" }, h("option", { value: "" }, "Choose a clause"), clauses.map((c) => h("option", { value: c.id }, `${c.id} · ${c.title}`)));
+  const must = h("input", { class: "input", placeholder: "₹3,500", maxlength: 120 });
+  const note = h("textarea", { class: "input", rows: 2, maxlength: 500 });
+  const only = h("div", { class: "stack" }, field("Clause with the right answer", clause), field("The answer must include (optional)", must, "Usually the correct amount."));
+  return modal({ title: "What should have happened?", body: [err, h("p", { class: "muted" }, it.question), field("The assistant should", type), only, field("Note (optional)", note),
+    h("p", { class: "small muted" }, "This saves a test case and clears saved answers. If the policy text or its grades are wrong, correct them under Policy documents and publish.")],
+  actions: [{ label: "Cancel", value: null }, { label: "Save", kind: "primary", submit: true, onClick: async () => {
+    try {
+      await api.post(`/api/admin/reviews/${it.id}`, { decision: "corrected", expected_type: type.value,
+        clauses: type.value === "answer" && clause.value ? [clause.value] : [], must: type.value === "answer" && must.value.trim() ? [must.value] : [], note: note.value });
+      toast("Saved as a test case", "ok");
+      return true;
+    } catch (e) { errorBox(err, e.message); return false; }
+  } }] });
+}
+
 // ================================================================ audit
 const ACTIONS = {
+  "auth.sso_failed": ["Company sign-in refused", "bad"], "auth.sso_no_account": ["Company sign-in: no account", "warn"],
+  "user.scim_create": ["Employee added by directory", "info"], "user.scim_update": ["Employee updated by directory", ""],
+  "review.resolve": ["Answer reviewed", "brand"], "budget.warning": ["AI budget at 80%", "warn"],
+  "budget.exhausted": ["AI budget used up", "bad"], "model.canary_stopped": ["New model trial stopped", "bad"],
   "auth.login": ["Signed in", "ok"], "auth.login_failed": ["Sign-in failed", "bad"], "auth.locked": ["Account locked", "bad"],
   "auth.password_changed": ["Password changed", ""], "auth.activated": ["Account activated", "ok"],
   "auth.google_failed": ["Google sign-in refused", "bad"], "auth.google_no_account": ["Google sign-in: no account", "warn"],
@@ -959,7 +1045,7 @@ const ACTIONS = {
 };
 const GROUPS = [["", "All activity"], ["auth.", "Sign-ins"], ["document.", "Documents"], ["clause.", "Clause edits"],
   ["kb.", "Publishing"], ["user.", "People"], ["parameters.", "Parameters"], ["settings.", "Settings"],
-  ["announcement.", "Announcements"], ["channel.", "Community"]];
+  ["announcement.", "Announcements"], ["channel.", "Community"], ["review.", "Answer reviews"]];
 const actionLabel = (a) => ACTIONS[a] || [a.replace(/[._]/g, " ").replace(/^\w/, (m) => m.toUpperCase()), ""];
 function detailText(d) {
   return Object.entries(d || {}).map(([k, v]) => `${k.replace(/_/g, " ")}: ${Array.isArray(v) ? (v.length ? v.join(", ") : "none")
@@ -998,9 +1084,19 @@ async function audit(page) {
         h("td", { class: "mono small muted" }, r.ip || ""));
     }) : [h("tr", {}, h("td", { colspan: "6" }, h("div", { class: "empty" }, h("b", {}, "Nothing matches"), "Try a different search or filter.")))]));
   }
-  page.append(header("Audit log", "Sign-ins, uploads, edits, publishes and account changes. Kept for compliance; it cannot be edited from the app.",
+  const seal = h("p", { class: "small muted", role: "status" });
+  const check = h("button", { class: "btn", onclick: async () => {
+    check.disabled = true;
+    try {
+      const r = await api.get("/api/admin/audit/integrity");
+      clear(seal).append(r.ok
+        ? h("span", {}, badge("ok", "Unchanged"), ` ${num(r.sealed_entries)} sealed entries checked. ${num(r.not_sealed_yet)} newer entries are sealed within the hour.`)
+        : h("span", {}, badge("bad", "Problem found"), ` ${r.problems.join("; ")}`));
+    } catch (e) { toast(e.message, "bad"); } finally { check.disabled = false; }
+  } }, svg("shield"), "Check integrity");
+  page.append(header("Audit log", "Sign-ins, uploads, edits, publishes and account changes. Kept for compliance; it cannot be edited from the app.", check,
     h("button", { class: "btn", onclick: exportCsv }, svg("down"), "Export CSV")));
-  page.append(h("div", { class: "toolbar" }, q, group, count));
+  page.append(seal, h("div", { class: "toolbar" }, q, group, count));
   page.append(h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", { class: "table" },
     h("thead", {}, h("tr", {}, ["When", "Who", "Action", "Target", "Details", "IP"].map((x) => h("th", {}, x)))), tbody))));
   draw();

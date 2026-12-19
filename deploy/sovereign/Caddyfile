@@ -1,0 +1,8 @@
+# Uses the customer's own certificate (certs/server.crt, certs/server.key): no outside certificate service.
+{
+	auto_https off
+}
+https://{$DOMAIN} {
+	tls /certs/server.crt /certs/server.key
+	reverse_proxy app:8000
+}

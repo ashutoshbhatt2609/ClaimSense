@@ -67,14 +67,14 @@ class RateLimiter:
     for a single process. If Redis is briefly unreachable we let the request through rather than lock everyone out.
     """
 
-    def __init__(self, redis=None):
-        self.redis = redis
+    def __init__(self, redis=None, prefix: str = ""):
+        self.redis, self.prefix = redis, prefix          # prefix keeps companies' counters apart
         self._hits: dict[str, deque] = defaultdict(deque)
         self._lock = threading.Lock()
 
     def allow(self, key: str, limit: int, window_s: float) -> bool:
         if self.redis is not None:
-            bucket = f"rl:{key}:{int(time.time() // window_s)}"
+            bucket = f"{self.prefix}rl:{key}:{int(time.time() // window_s)}"
             try:
                 pipe = self.redis.pipeline()
                 pipe.incr(bucket)

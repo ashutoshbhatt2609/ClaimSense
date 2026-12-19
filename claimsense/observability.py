@@ -156,6 +156,10 @@ def service_gauges(svc):
                            [({"provider": p["name"]}, p["failures"]) for p in st])
             lines += gauge("claimsense_llm_provider_circuit_open", "1 while a provider is paused after failures",
                            [({"provider": p["name"]}, 1 if p["state"] == "open" else 0) for p in st])
+        budgets = [({"company": c.settings.tenant}, c.budget.spent() / c.settings.monthly_ai_budget_inr)
+                   for c in svc.companies() if c.settings.monthly_ai_budget_inr > 0]
+        if budgets:
+            lines += gauge("claimsense_ai_budget_used_ratio", "Share of this month's AI budget used", budgets)
         pw = svc.prewarm
         lines += gauge("claimsense_prewarm_running", "1 while the cache warmer is running", [({}, int(pw.running))])
         if pw.last:

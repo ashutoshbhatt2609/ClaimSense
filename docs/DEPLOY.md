@@ -262,6 +262,32 @@ The same check runs locally:
 python -m addons.eval_plus --real --final-only --passes 2 --max-spend-inr 25 --gate eval/baseline-gemini.json
 ```
 
+## 7. Several companies on one deployment
+
+1. Set `TENANCY=multi` and redeploy. Nothing changes for the company already using it.
+2. Point the new company's address (for example `acme.claims.example.com`) at the same service, with a certificate for it.
+3. In the service's shell:
+   ```
+   python -m claimsense tenant add acme --name "Acme Ltd" --host acme.claims.example.com --admin-email hr@acme.com
+   ```
+   It prints an activation link for their first HR admin.
+4. Optional settings: `python -m claimsense tenant set acme monthly_ai_budget_inr=5000 chat_retention_days=90`.
+
+`tenant suspend acme` closes their address at once. `tenant delete acme --yes` permanently deletes their data.
+
+## 8. In India on Google Cloud
+
+Files and steps: [infra/gcp](../infra/gcp/README.md). Recovery: [DISASTER_RECOVERY.md](DISASTER_RECOVERY.md).
+
+## 9. In the customer's own network
+
+For customers who allow no outside AI service. Needs a Linux server with an NVIDIA GPU (about 24 GB of memory for a 7-8B model). Not yet run on real hardware.
+
+1. On a machine with internet, build `addons/deploy/Dockerfile.production`, pull the other images in `deploy/sovereign/docker-compose.yml`, and download an open model. Check that its licence allows commercial use.
+2. Run the evaluation against that model before choosing it: smaller models follow the answer format less reliably, and every failed answer becomes a quoted clause.
+3. Copy everything to the server. In `deploy/sovereign/`, put the certificate in `certs/` and create `.env` with `DOMAIN`, `POSTGRES_PASSWORD`, `VLLM_VERSION`, `MODEL_DIR`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `DATA_ENCRYPTION_KEY` and `AUDIT_SIGNING_KEY`.
+4. `docker compose up -d`, then `docker compose exec app python -m claimsense check`.
+
 ## Other ways to host
 
 | Option | How |
@@ -280,4 +306,6 @@ python -m addons.eval_plus --real --final-only --passes 2 --max-spend-inr 25 --g
 - [ ] Database backups turned on (automatic on paid Render Postgres)
 - [ ] Uptime monitor on `/ready`, and `/metrics` scraped with `METRICS_TOKEN`
 - [ ] `python -m claimsense check --live` shows no problems, and the production advice is either acted on or understood
+- [ ] `AUDIT_SIGNING_KEY` set, and a copy kept outside the server
+- [ ] The open items in [COMPLIANCE.md](COMPLIANCE.md) read by whoever is responsible for privacy
 - [ ] `CHAT_RETENTION_DAYS` agreed with HR and legal (the Blueprint sets 90)

@@ -59,6 +59,19 @@ def get_kv(settings):
     return _MemoryKV()
 
 
+class PrefixedKV:
+    """One company's view of a shared Redis: every key starts with the company's name."""
+
+    def __init__(self, kv, prefix: str):
+        self.kv, self.prefix = kv, prefix
+
+    def __getattr__(self, name):
+        if name not in ("get", "set", "incr", "expire", "rpush", "lrange", "ltrim"):
+            raise AttributeError(name)               # nothing that could reach other companies' keys (flushdb...)
+        fn = getattr(self.kv, name)
+        return lambda key, *args, **kw: fn(self.prefix + key, *args, **kw)
+
+
 def _norm(q: str) -> str:
     return " ".join(q.lower().split())
 

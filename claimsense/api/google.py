@@ -35,7 +35,7 @@ from ..db import utcnow
 from ..models import OAuthState, User
 from ..security import new_token, token_hash
 from .access import start_request
-from .auth import _start_session
+from .auth import finish_sso
 from .deps import client_ip, get_db, services
 
 log = logging.getLogger("claimsense.google")
@@ -176,14 +176,7 @@ def callback(request: Request, code: str | None = None, state: str | None = None
         return _fail("no_account")
     first_link = user.google_sub is None
     user.google_sub = sub
-    if user.invite_token_hash:                          # signing in with Google completes an invitation
-        user.invite_token_hash = user.invite_expires_at = None
-    user.failed_logins, user.locked_until = 0, None
-    dest = next_path if next_path and (user.role == "admin" or not next_path.startswith("/admin")) else \
-        ("/admin" if user.role == "admin" else "/app")
-    response = RedirectResponse(dest, status_code=303)
-    _start_session(request, response, s, user)
+    response = finish_sso(request, s, user, next_path, "google", first_link)
     response.delete_cookie(STATE_COOKIE, path="/api/auth/google")
-    audit.record(s, "auth.login", user, f"user:{user.id}", {"method": "google", "linked": first_link}, ip=ip)
     s.commit()
     return response

@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import RedirectResponse
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -42,10 +43,25 @@ def _start_session(request: Request, response: Response, s: Session, user: User)
     return row
 
 
+def finish_sso(request: Request, s: Session, user: User, next_path: str | None, method: str,
+               first_link: bool) -> RedirectResponse:
+    """Sign in someone an identity provider has vouched for (Google or company SSO). The caller commits."""
+    if user.invite_token_hash:                          # signing in this way completes an invitation
+        user.invite_token_hash = user.invite_expires_at = None
+    user.failed_logins, user.locked_until = 0, None
+    home = "/admin" if user.role == "admin" else "/app"
+    allowed = next_path and (user.role == "admin" or not next_path.startswith("/admin"))
+    response = RedirectResponse(next_path if allowed else home, status_code=303)
+    _start_session(request, response, s, user)
+    audit.record(s, "auth.login", user, f"user:{user.id}", {"method": method, "linked": first_link}, ip=client_ip(request))
+    return response
+
+
 @router.get("/providers")
 def providers(request: Request):
     """Which sign-in methods this deployment offers (the sign-in page only shows buttons that work)."""
-    return {"password": True, "google": services(request).settings.google_enabled}
+    st = services(request).settings
+    return {"password": True, "google": st.google_enabled, **({"sso": st.oidc_name} if st.oidc_enabled else {})}
 
 
 @router.post("/login")

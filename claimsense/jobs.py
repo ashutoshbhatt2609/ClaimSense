@@ -18,6 +18,7 @@ import logging
 import os
 import socket
 import threading
+import time
 import uuid
 from datetime import timedelta
 
@@ -149,9 +150,14 @@ class JobQueue:
         log.info("Started %d job worker(s) (%s)", n, self.worker_id)
         return n
 
-    def stop(self) -> None:
+    def stop(self, wait_seconds: float = 5.0) -> None:
+        """Ask the workers to finish, and give them a moment: closing the database under a running query leaves its
+        connection open. A job still going after that is picked up again by _recover_stale."""
         self._stop.set()
         self._wake.set()
+        deadline = time.monotonic() + wait_seconds
+        for t in self._threads:
+            t.join(max(0.0, deadline - time.monotonic()))
 
     # ---------------------------------------------------------------- status
     def counts(self) -> dict:

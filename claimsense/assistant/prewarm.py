@@ -132,6 +132,8 @@ class Prewarmer:
                         stats["stopped"] = "a newer version was published"
                     elif stats["llm_calls"] >= self.s.prewarm_max_calls:
                         stats["stopped"] = f"reached PREWARM_MAX_CALLS ({self.s.prewarm_max_calls})"
+                    elif self.assistant.budget is not None and not self.assistant.budget.allows_model():
+                        stats["stopped"] = "monthly AI budget used"
                     if stats["stopped"]:
                         return self._done(stats, t0, actor_email)
                     r = self.assistant.chat(None, q, {"grade": g, "city": city}, Levers(), prewarm=True)

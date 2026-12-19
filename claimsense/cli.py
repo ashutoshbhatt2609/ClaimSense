@@ -14,13 +14,14 @@ import logging
 import sys
 from datetime import timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from . import __version__, audit
 from .config import Settings, load_dotenv
 from .db import utcnow
-from .models import User
+from .models import Document, KBVersion, User
 from .security import new_token, token_hash
+from .tenants import TenantRegistry, UnknownTenant, parse_settings
 
 
 def _services():
@@ -33,6 +34,10 @@ def _services():
 def cmd_init(_args) -> int:
     svc = _services()
     svc.startup()
+    if svc.settings.tenancy == "multi":
+        registry = TenantRegistry(svc)
+        print(f"Companies ready: {registry.load_all()}")     # creates or upgrades each company's tables
+        registry.shutdown()
     snap = svc.kb.current()
     print(f"ClaimSense {__version__} initialised: database ready, knowledge base "
           f"{snap.version or 'empty'} ({len(snap.clauses)} clauses)")
@@ -61,16 +66,22 @@ def cmd_worker(args) -> int:
 
     logging.getLogger().setLevel(logging.INFO)
     svc = _services()
-    svc.settings.job_mode = "background"
-    svc.startup()                                  # starts JOB_WORKERS threads (the web's setting); add ours:
-    started = svc.jobs.start(args.threads) if svc.settings.job_workers <= 0 else 0
-    print(f"ClaimSense worker running ({svc.jobs.worker_id}, {started or svc.settings.job_workers} thread(s)). Ctrl+C to stop.")
+    svc.settings.job_mode, svc.settings.job_workers = "background", max(1, args.threads)
+    svc.startup()                                  # starts the worker threads
+    registry = TenantRegistry(svc) if svc.settings.tenancy == "multi" else None
+    print(f"ClaimSense worker running ({svc.jobs.worker_id}, {svc.settings.job_workers} thread(s) per company). Ctrl+C to stop.")
     done = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: done.set())
     try:
-        done.wait()
+        while True:
+            if registry is not None:
+                registry.load_all()                # also picks up companies added while we run
+            if done.wait(60 if registry is not None else None):
+                break
     except KeyboardInterrupt:
         pass
+    if registry is not None:
+        registry.shutdown()
     svc.shutdown()
     return 0
 
@@ -86,16 +97,123 @@ def cmd_retention(_args) -> int:
     return 0
 
 
+def _each_company(svc):
+    """(name, Services) for the main company and, with TENANCY=multi, every active one."""
+    yield "main", svc
+    if svc.settings.tenancy == "multi":
+        registry = TenantRegistry(svc)
+        try:
+            for t in registry.all():
+                if t.status == "active":
+                    yield t.slug, registry.get(t.slug)
+        finally:
+            registry.shutdown()
+
+
+def cmd_verify(_args) -> int:
+    """After a restore, or on a schedule: is the data complete and unchanged?"""
+    svc = _services()
+    svc.settings.job_workers = 0
+    bad = 0
+    for name, c in _each_company(svc):
+        problems = []
+        c.kb.refresh(force=True)
+        snap = c.kb.current()
+        with c.db.session() as s:
+            docs = s.scalars(select(Document)).all()
+            for d in docs:
+                try:
+                    if c.kb.file_bytes(s, d) is None:
+                        problems.append(f"original file of document {d.id} is missing")
+                except Exception as e:  # noqa: BLE001
+                    problems.append(f"original file of document {d.id} cannot be read: {e}")
+            users = s.scalar(select(func.count(User.id))) or 0
+            if s.scalar(select(KBVersion.id).where(KBVersion.is_active)) and not snap.clauses:
+                problems.append("the published policy version could not be loaded")
+        log = audit.verify(c.db, c.settings.audit_signing_key)
+        problems += [f"audit log, {p}" for p in log["problems"]]
+        print(f"{name}: policy version {snap.version or 'none'} ({len(snap.clauses)} clauses), {len(docs)} documents, "
+              f"{users} accounts, {log['sealed_entries']} sealed audit entries ({log['not_sealed_yet']} not sealed yet)")
+        for p in problems:
+            print(f"  PROBLEM: {p}")
+        bad += len(problems)
+    svc.shutdown()
+    print("OK" if not bad else f"{bad} problem(s) found")
+    return 1 if bad else 0
+
+
+def cmd_storage_migrate(_args) -> int:
+    svc = _services()
+    svc.settings.job_workers = 0
+    for name, c in _each_company(svc):
+        with c.db.session() as s:
+            c.blobs.prepare(s)
+        print(f"{name}: " + ", ".join(f"{k.replace('_', ' ')} {v}" for k, v in c.blobs.migrate(c.db).items()))
+    svc.shutdown()
+    return 0
+
+
+def cmd_tenant(args) -> int:
+    svc = _services()
+    svc.settings.job_workers = 0
+    if svc.settings.tenancy != "multi":
+        print("Set TENANCY=multi first (see claimsense/tenants.py).")
+        return 1
+    registry = TenantRegistry(svc)
+    try:
+        if args.action == "list":
+            for t in registry.all():
+                own = " ".join(f"{k}={v}" for k, v in sorted((t.settings or {}).items()))
+                print(f"{t.slug:<16} {t.status:<10} {', '.join(t.hosts)}   {t.name}   {own}".rstrip())
+            return 0
+        if args.action == "add":
+            if not args.admin_email:
+                print("--admin-email is required: it is the company's first HR admin")
+                return 1
+            registry.add(args.slug, args.name or args.slug, args.host or [], parse_settings(args.settings))
+            print(f"Company {args.slug} added.")
+            _invite_admin(registry.get(args.slug), args.admin_email, None)
+        elif args.action == "set":
+            t = registry.change(args.slug, settings=parse_settings(args.settings))
+            print(f"{t.slug}: {t.settings}")
+        elif args.action in ("suspend", "resume"):
+            t = registry.change(args.slug, status="suspended" if args.action == "suspend" else "active")
+            print(f"{t.slug} is {t.status}")
+        elif args.action == "delete":
+            if not args.yes:
+                print(f"This permanently deletes every account, policy, chat and file of '{args.slug}'. "
+                      "Take a backup first, then run it again with --yes.")
+                return 1
+            registry.delete(args.slug)
+            print(f"Company {args.slug} and its data were deleted.")
+        return 0
+    except UnknownTenant:
+        print(f"No company called '{args.slug}'")
+        return 1
+    except ValueError as e:
+        print(e)
+        return 1
+    finally:
+        registry.shutdown()
+        svc.shutdown()
+
+
 def cmd_create_admin(args) -> int:
     svc = _services()
-    email = args.email.strip().lower()
+    _invite_admin(svc, args.email, args.name)
+    svc.shutdown()
+    return 0
+
+
+def _invite_admin(svc, email: str, name: str | None) -> None:
+    email = email.strip().lower()
     with svc.db.session() as s:
         user = s.scalars(select(User).where(User.email == email)).first()
         if user:
             user.role, user.is_active = "admin", True
             action = "promoted"
         else:
-            user = User(email=email, name=args.name or email.split("@")[0].replace(".", " ").title(), role="admin")
+            user = User(email=email, name=name or email.split("@")[0].replace(".", " ").title(), role="admin")
             s.add(user)
             action = "created"
         token = new_token()
@@ -106,8 +224,6 @@ def cmd_create_admin(args) -> int:
     print(f"Admin {email} {action}. Send them this one-time link to set a password "
           f"(valid {svc.settings.invite_hours:g} hours):")
     print(f"{svc.settings.public_url.rstrip('/')}/activate?token={token}")
-    svc.shutdown()
-    return 0
 
 
 def cmd_check(args) -> int:
@@ -135,8 +251,8 @@ def cmd_check(args) -> int:
     problems = st.validate()
     warnings = []
     if st.is_production:
-        if st.llm_provider != "gemini":
-            warnings.append("LLM_PROVIDER is not gemini: answers are quoted from the clause by the offline model")
+        if st.llm_provider == "mock":
+            warnings.append("LLM_PROVIDER is mock: answers are quoted from the clause by the offline model")
         if not st.database_url or st.database_url.startswith("sqlite"):
             warnings.append("SQLite in production: data is lost on redeploy unless DATA_DIR is on a persistent disk")
         if not st.admin_email:
@@ -213,6 +329,19 @@ def main(argv: list[str] | None = None) -> int:
                    ).set_defaults(fn=cmd_retention)
     sub.add_parser("prewarm", help="answer the top questions for every grade and city tier now (fills the cache)"
                    ).set_defaults(fn=cmd_prewarm)
+    sub.add_parser("verify", help="check that data is complete and the audit log is unchanged (run after a restore)"
+                   ).set_defaults(fn=cmd_verify)
+    sub.add_parser("storage-migrate", help="move and encrypt stored files to match the current settings"
+                   ).set_defaults(fn=cmd_storage_migrate)
+    p = sub.add_parser("tenant", help="manage companies (TENANCY=multi)")
+    p.add_argument("action", choices=["list", "add", "set", "suspend", "resume", "delete"])
+    p.add_argument("slug", nargs="?", default="")
+    p.add_argument("settings", nargs="*", help="key=value, for example monthly_ai_budget_inr=5000")
+    p.add_argument("--name")
+    p.add_argument("--host", action="append", help="address employees use; repeat for more than one")
+    p.add_argument("--admin-email")
+    p.add_argument("--yes", action="store_true", help="really delete")
+    p.set_defaults(fn=cmd_tenant)
     p = sub.add_parser("check", help="pre-flight: show the configuration and find problems")
     p.add_argument("--live", action="store_true", help="also connect to the database, Redis and the Gemini API")
     p.set_defaults(fn=cmd_check)

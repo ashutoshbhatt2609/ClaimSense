@@ -10,7 +10,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -19,12 +19,13 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError, TimeoutError as PoolTimeout
 
 from . import __version__
-from .api import access, admin, auth, community, employee, google
-from .api.deps import session_from_cookie
+from .api import access, admin, auth, community, employee, google, oidc, reviews, scim
+from .api.deps import services, session_from_cookie
 from .config import Settings, load_dotenv
 from .observability import setup_sentry, setup_tracing
 from .security import SECURITY_HEADERS
 from .services import Services
+from .tenants import TenantRegistry
 
 log = logging.getLogger("claimsense")
 
@@ -46,9 +47,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         svc = Services(settings)
         svc.startup()
         app.state.services = svc
+        app.state.tenants = TenantRegistry(svc) if settings.tenancy == "multi" else None
         log.info("ClaimSense %s ready (env=%s, llm=%s, embedder=%s, kb=%s)", __version__, settings.app_env,
                  settings.llm_provider, svc.embedder.name, svc.kb.current().version or "empty")
         yield
+        if app.state.tenants is not None:
+            app.state.tenants.shutdown()
         svc.shutdown()
 
     app = FastAPI(title="ClaimSense", version=__version__, lifespan=lifespan,
@@ -64,7 +68,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers.setdefault(k, v)
         if settings.cookie_secure:
             response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-        if request.url.path.startswith("/api/"):
+        if request.url.path.startswith(("/api/", "/scim/")):
             response.headers.setdefault("Cache-Control", "no-store")
         elif request.url.path.startswith("/assets/"):
             # Revalidate on every load (cheap 304s via ETag), so a new deploy is picked up immediately.
@@ -90,6 +94,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException):
+        if request.url.path.startswith("/scim/"):          # the error shape directory services expect
+            return JSONResponse({"schemas": ["urn:ietf:params:scim:api:messages:2.0:Error"], "detail": exc.detail,
+                                 "status": str(exc.status_code)}, status_code=exc.status_code,
+                                headers=getattr(exc, "headers", None), media_type="application/scim+json")
         # People who follow a bad link get a page, not JSON; the API keeps its JSON errors.
         if exc.status_code == 404 and not request.url.path.startswith("/api/") and request.method in ("GET", "HEAD"):
             return FileResponse(settings.web_dir / "404.html", status_code=404, headers={"Cache-Control": "no-cache"})
@@ -115,10 +123,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(auth.router)
     app.include_router(google.router)
+    app.include_router(oidc.router)
+    app.include_router(scim.router)
     app.include_router(access.public)
     app.include_router(access.admin)
     app.include_router(employee.router)
     app.include_router(admin.router)
+    app.include_router(reviews.router)
     app.include_router(community.router)
 
     web = settings.web_dir
@@ -128,7 +139,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return FileResponse(web / name, headers={"Cache-Control": "no-cache"})
 
     def signed_in(request: Request):
-        with request.app.state.services.db.session() as s:
+        with services(request).db.session() as s:
             sess = session_from_cookie(request, s)
             return (sess.user.role, sess.user.must_change_password) if sess else (None, False)
 
@@ -137,15 +148,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         role, _ = signed_in(request)
         return RedirectResponse("/admin" if role == "admin" else "/app" if role else "/login", status_code=303)
 
-    @app.get("/login", include_in_schema=False)
+    @app.get("/login", include_in_schema=False, dependencies=[Depends(services)])   # 404 for an unknown address
     def login_page():
         return page("login.html")
 
-    @app.get("/request-access", include_in_schema=False)
+    @app.get("/request-access", include_in_schema=False, dependencies=[Depends(services)])
     def request_access_page():
         return page("request-access.html")
 
-    @app.get("/activate", include_in_schema=False)
+    @app.get("/activate", include_in_schema=False, dependencies=[Depends(services)])
     def activate_page():
         return page("activate.html")
 

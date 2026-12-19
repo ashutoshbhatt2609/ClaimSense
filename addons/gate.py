@@ -40,7 +40,7 @@ def accuracies(out: dict) -> dict[str, float]:
     sets, acc = out.get("sets", {}), {}
     if "core" in sets and sets["core"].get("rungs"):
         acc["core"] = sets["core"]["rungs"][-1]["accuracy"]
-    for name in ("hard", "heldout"):
+    for name in ("hard", "heldout", "reviewed"):
         if name in sets:
             acc[name] = sets[name]["score"]["accuracy"]
     for label in ("as_is", "normalised"):

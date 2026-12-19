@@ -1,0 +1,101 @@
+# ClaimSense entirely inside the customer's own network: the model too. Nothing is sent to an outside AI service.
+# Needs one Linux server with an NVIDIA GPU (about 24 GB for the default model), Docker and the NVIDIA Container
+# Toolkit. Steps: docs/DEPLOY.md, "In the customer's own network".
+#
+# The `private` network has no route to the internet, so the app, database and model cannot call out even by mistake.
+# Only Caddy is reachable from outside. SOVEREIGN=1 also makes the app refuse to start with an outside service set.
+name: claimsense-sovereign
+
+services:
+  app:
+    image: ${APP_IMAGE:-claimsense-prod:latest}       # addons/deploy/Dockerfile.production (search models built in)
+    env_file: .env                                    # ADMIN_*, OIDC_*, SCIM_TOKEN, DATA_ENCRYPTION_KEY, AUDIT_SIGNING_KEY
+    environment:
+      SOVEREIGN: "1"
+      APP_ENV: production
+      COOKIE_SECURE: "1"
+      FORWARDED_ALLOW_IPS: "*"
+      PUBLIC_URL: https://${DOMAIN:?set DOMAIN in .env}
+      DATABASE_URL: postgresql://claimsense:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/claimsense
+      CACHE_BACKEND: redis
+      REDIS_URL: redis://redis:6379/0
+      EMBEDDER: bge
+      RERANKER: cross
+      LLM_PROVIDER: selfhosted
+      LLM_BASE_URL: http://model:8000/v1
+      MODEL_LITE: claimsense-model
+      MODEL_STRONG: claimsense-model
+      LLM_TIMEOUT_SECONDS: "40"
+      # No price per token on your own GPU: put the server's monthly cost in INFRA_INR_PER_MONTH instead.
+      PRICE_LITE_IN: "0"
+      PRICE_LITE_OUT: "0"
+      PRICE_STRONG_IN: "0"
+      PRICE_STRONG_OUT: "0"
+      SEED_SAMPLE_POLICIES: "0"
+    networks: [private]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    restart: unless-stopped
+
+  model:
+    image: vllm/vllm-openai:${VLLM_VERSION:?set VLLM_VERSION in .env to a release you have tested}
+    command: ["--model", "/model", "--served-model-name", "claimsense-model", "--max-model-len", "8192"]
+    environment:
+      HF_HUB_OFFLINE: "1"
+      VLLM_NO_USAGE_STATS: "1"
+    volumes:
+      - ${MODEL_DIR:?folder with the downloaded model weights}:/model:ro
+    networks: [private]
+    ipc: host
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: claimsense
+      POSTGRES_USER: claimsense
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [private]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U claimsense -d claimsense"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--maxmemory", "512mb", "--maxmemory-policy", "allkeys-lru"]
+    networks: [private]
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    ports: ["443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/certs:ro
+    environment:
+      DOMAIN: ${DOMAIN}
+    networks: [private, edge]
+    depends_on: [app]
+    restart: unless-stopped
+
+networks:
+  private:
+    internal: true
+  edge: {}
+
+volumes:
+  pgdata: {}

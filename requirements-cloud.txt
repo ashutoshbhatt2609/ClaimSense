@@ -1,0 +1,4 @@
+# Optional: cloud services. Google (Vertex AI, Cloud Storage, KMS) and Amazon S3 or S3-compatible storage.
+google-auth>=2.30
+requests>=2.31                 # used by google-auth to fetch tokens
+boto3>=1.34

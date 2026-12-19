@@ -7,6 +7,9 @@
 * Erasure: an employee can delete their whole chat history in one step; their cost-log rows are anonymised the
   same way. The audit log keeps only the fact that it happened (no content).
 
+* Review queue: an item goes with its chat. Once HR has turned one into a test case, only the masked question and the
+  expected answer stay, with no link to the chat or the person.
+
 Messages are already masked before they are stored (pii.py), so even before deletion no phone numbers, IDs,
 names or addresses sit in these tables.
 """
@@ -18,7 +21,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from .db import utcnow
-from .models import ChannelMessage, Conversation, ConversationState, Message, Turn, User
+from .models import ChannelMessage, Conversation, ConversationState, Message, ReviewItem, Turn, User
 
 
 def _delete_conversations(s: Session, conv_ids: list[str]) -> int:
@@ -28,6 +31,9 @@ def _delete_conversations(s: Session, conv_ids: list[str]) -> int:
         chunk = conv_ids[i:i + 500]
         s.execute(delete(Message).where(Message.conversation_id.in_(chunk)))
         s.execute(delete(ConversationState).where(ConversationState.conv_id.in_(chunk)))
+        s.execute(delete(ReviewItem).where(ReviewItem.conversation_id.in_(chunk), ReviewItem.status != "corrected"))
+        s.execute(update(ReviewItem).where(ReviewItem.conversation_id.in_(chunk))
+                  .values(conversation_id=None, message_id=None, answer=""))
         n += s.execute(delete(Conversation).where(Conversation.id.in_(chunk))).rowcount or 0
     return n
 

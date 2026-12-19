@@ -1,0 +1,29 @@
+# Checks the deployment files without creating anything: no cloud account or secrets needed.
+name: Infrastructure files
+
+on:
+  push:
+    branches: [main]
+    paths: ["infra/**", "deploy/**", ".github/workflows/infra.yml"]
+  pull_request:
+    paths: ["infra/**", "deploy/**", ".github/workflows/infra.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - name: Terraform (Google Cloud, India)
+        working-directory: infra/gcp
+        run: |
+          terraform init -backend=false
+          terraform validate
+      - name: Docker Compose (customer's own network)
+        working-directory: deploy/sovereign
+        run: |
+          touch .env
+          DOMAIN=x.internal POSTGRES_PASSWORD=x VLLM_VERSION=x MODEL_DIR=/tmp docker compose config --quiet

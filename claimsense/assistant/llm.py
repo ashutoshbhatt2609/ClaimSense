@@ -157,6 +157,12 @@ class GeminiLLM:
                                  limits=httpx.Limits(max_connections=max_concurrency, max_keepalive_connections=max_concurrency))
         self.slots = threading.BoundedSemaphore(max_concurrency)
 
+    def _url(self, model: str) -> str:
+        return self.URL.format(model=model)
+
+    def _headers(self) -> dict:
+        return {"x-goog-api-key": self.key}
+
     def _call(self, system: str, user: str, model: str, max_tokens: int = 300) -> dict:
         import httpx
 
@@ -172,7 +178,7 @@ class GeminiLLM:
             delay = 0.8
             for attempt in range(3):
                 try:
-                    r = self.http.post(self.URL.format(model=model), json=body, headers={"x-goog-api-key": self.key})
+                    r = self.http.post(self._url(model), json=body, headers=self._headers())
                 except httpx.TransportError as e:
                     if attempt == 2:
                         raise LLMUnavailable(f"network: {type(e).__name__}") from None
@@ -219,12 +225,48 @@ class GeminiLLM:
         return text, pt, ot
 
 
+class VertexLLM(GeminiLLM):
+    """The same Gemini models through Vertex AI: processed in the region you choose (Mumbai by default), under Google
+    Cloud's enterprise terms, and signed in with the server's own identity instead of an API key."""
+
+    name = "vertex"
+    URL = ("https://{location}-aiplatform.googleapis.com/v1/projects/{project}/locations/{location}"
+           "/publishers/google/models/{model}:generateContent")
+
+    def __init__(self, project: str, location: str, max_concurrency: int = 32, timeout: float = 20.0, identity=None):
+        if identity is None:
+            from ..storage import GoogleIdentity
+
+            identity = GoogleIdentity()
+        super().__init__("vertex", max_concurrency, timeout)
+        self.project, self.location, self.identity = project, location, identity
+
+    def _url(self, model: str) -> str:
+        return self.URL.format(location=self.location, project=self.project, model=model)
+
+    def _headers(self) -> dict:
+        try:
+            return self.identity.headers()
+        except Exception as e:  # noqa: BLE001  (no identity or token service down: degrade like any provider failure)
+            raise LLMUnavailable(f"Google Cloud sign-in: {type(e).__name__}") from None
+
+
+def get_primary(settings):
+    """A client for LLM_PROVIDER."""
+    if settings.llm_provider == "gemini":
+        return GeminiLLM(settings.gemini_api_key, settings.llm_max_concurrency, settings.llm_timeout)
+    if settings.llm_provider == "vertex":
+        return VertexLLM(settings.vertex_project, settings.vertex_location, settings.llm_max_concurrency, settings.llm_timeout)
+    if settings.llm_provider == "selfhosted":
+        from .gateway import OpenAICompatLLM
+
+        return OpenAICompatLLM(settings.llm_base_url, settings.llm_api_key, settings.llm_max_concurrency, settings.llm_timeout)
+    return MockLLM(settings.mock_llm_latency_ms)
+
+
 def get_llm(settings):
     """The primary model client, wrapped in the LLM gateway when a backup provider is configured."""
-    if settings.llm_provider == "gemini":
-        primary = GeminiLLM(settings.gemini_api_key, settings.llm_max_concurrency, settings.llm_timeout)
-    else:
-        primary = MockLLM(settings.mock_llm_latency_ms)
+    primary = get_primary(settings)
     if not settings.llm_fallback_url:
         return primary
     from .gateway import LLMGateway, OpenAICompatLLM, Provider

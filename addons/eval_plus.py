@@ -216,6 +216,8 @@ def cache_safety(svc, final_rows: list[dict]) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--sets", default=",".join(SETS))
+    ap.add_argument("--reviewed", default="", help="test cases exported from Answer reviews (use with --sets reviewed)")
+    ap.add_argument("--policies", default="", help="folder with the policy files the reviewed cases are about")
     ap.add_argument("--passes", type=int, default=2, help="replays of the core set (repeat questions)")
     ap.add_argument("--real", action="store_true", help="use the real model (LLM_PROVIDER=gemini)")
     ap.add_argument("--sie", action="store_true", help="embeddings and reranking from SIE (SIE_URL in .env)")
@@ -247,6 +249,9 @@ def main(argv=None) -> int:
     else:
         sie.uninstall()
     wanted = [s.strip() for s in a.sets.split(",") if s.strip()]
+    if "reviewed" in wanted and not Path(a.reviewed).is_file():
+        print("--sets reviewed needs --reviewed FILE (HR portal, Answer reviews, Export test cases)")
+        return 2
     assume = costs_plus.Assumptions()
     out = {"generated": time.strftime("%Y-%m-%d %H:%M"), "sets": {}, "assumptions": assume.to_dict()}
 
@@ -320,6 +325,18 @@ def _run_in(a, wanted, assume, out, tmp: Path) -> None:
             out["sets"][name] = {"score": sc, "rows": res["rows"]}
             print(f"{name}: {len(convs)} conversations, accuracy {sc['accuracy']:.1%}")
     svc.shutdown()
+
+    if "reviewed" in wanted:                       # HR's corrections, against that company's own policy files
+        convs = load(Path(a.reviewed))
+        rsvc = build(tmp / "reviewed", Path(a.policies) if a.policies else None)
+        res = run_set(rsvc, convs, "reviewed", Levers(), 1, safe_judge(core_judge), assume)
+        sc = score(res, rsvc, assume)
+        out["sets"]["reviewed"] = {"score": sc, "rows": res["rows"]}
+        print(f"reviewed: {len(convs)} cases, accuracy {sc['accuracy']:.1%}")
+        for r in res["rows"]:
+            if not r["correct"]:
+                print(f"  wrong  {r['conv']}: {r['question'][:70]}  ({r['why']})")
+        rsvc.shutdown()
 
     if "public" in wanted:
         convs = load(public_policy.QUESTIONS)

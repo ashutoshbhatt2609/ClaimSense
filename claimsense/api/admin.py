@@ -17,8 +17,7 @@ from sqlalchemy.orm import Session
 from .. import audit
 from ..config import ROOT, Levers
 from ..db import utcnow
-from ..kb.knowledge import KnowledgeBase
-from ..models import AuditLog, ClauseRow, Conversation, Document, DocumentFile, KBVersion, Message, User
+from ..models import AuditLog, ClauseRow, Conversation, Document, KBVersion, Message, User
 from ..security import new_token, token_hash
 from .deps import client_ip, get_db, require_admin, services
 from .employee import entitlements, forget_levers, live_levers
@@ -166,28 +165,28 @@ def reprocess_document(doc_id: int, request: Request, admin: User = Depends(requ
 
 
 @router.delete("/documents/{doc_id}")
-def delete_document(doc_id: int, admin: User = Depends(require_admin), s: Session = Depends(get_db)):
+def delete_document(doc_id: int, request: Request, admin: User = Depends(require_admin), s: Session = Depends(get_db)):
     d = _get_doc(s, doc_id)
     if d.id in _live_ids(s):
         raise HTTPException(400, "This document is in the live knowledge base. Archive it and publish first.")
     sha, legacy = d.sha256, Path(d.stored_path)
+    blobs, location = services(request).blobs, None
     audit.record(s, "document.delete", admin, f"document:{d.id}", {"title": d.title, "filename": d.filename})
     s.delete(d)
     s.flush()
     if not s.scalar(select(func.count(Document.id)).where(Document.sha256 == sha)):
-        blob = s.get(DocumentFile, sha)
-        if blob is not None:
-            s.delete(blob)
+        location = blobs.forget(s, sha)
         if not d.stored_path.startswith("db:") and legacy.is_file():
             legacy.unlink()
     s.commit()
+    blobs.drop(location)                         # only after the commit: never lose a file the database still lists
     return {"ok": True}
 
 
 @router.get("/documents/{doc_id}/file")
-def download_document(doc_id: int, s: Session = Depends(get_db)):
+def download_document(doc_id: int, request: Request, s: Session = Depends(get_db)):
     d = _get_doc(s, doc_id)
-    data = KnowledgeBase.file_bytes(s, d)
+    data = services(request).kb.file_bytes(s, d)
     if data is None:
         raise HTTPException(404, "The original file is no longer stored")
     s.commit()
@@ -337,7 +336,10 @@ def get_settings(request: Request, s: Session = Depends(get_db)):
                     "prewarm": {"enabled": svc.prewarm.enabled, "running": svc.prewarm.running,
                                 "questions": st.prewarm_questions, "last": svc.prewarm.last},
                     "jobs": {"mode": st.job_mode, "workers": st.job_workers if svc.jobs.background else 0,
-                             **svc.jobs.counts()}},
+                             **svc.jobs.counts()},
+                    "files": {"storage": st.file_storage, "encrypted": svc.blobs.master is not None},
+                    "replica": bool(st.database_replica_url), "rollout": svc.rollout.status()},
+        "budget": svc.budget.to_dict(),
         "costs": {"usd_inr": st.usd_inr, "price_lite": st.price_lite, "price_strong": st.price_strong,
                   "infra_inr_per_month": st.infra_inr_per_month, "queries_per_month": st.queries_per_month,
                   "queries_per_policy_version": st.queries_per_policy_version},
@@ -554,6 +556,7 @@ def stats(request: Request, run: str = "live", days: int | None = None, s: Sessi
                                           .where(Conversation.updated_at >= utcnow() - timedelta(days=7))) or 0}
     out["models"] = {"lite": svc.settings.model_lite, "strong": svc.settings.model_strong,
                      "provider": svc.settings.llm_provider}
+    out["budget"] = svc.budget.to_dict()
     return out
 
 
@@ -571,6 +574,14 @@ def audit_log(limit: int = 100, s: Session = Depends(get_db)):
     rows = s.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(min(max(limit, 1), 500)))
     return [{"id": r.id, "ts": r.ts.isoformat() + "Z", "actor": r.actor_email, "action": r.action, "target": r.target,
              "detail": r.detail, "ip": r.ip} for r in rows]
+
+
+@router.get("/audit/integrity")
+def audit_integrity(request: Request):
+    """Recompute every seal over the audit log (see audit.py)."""
+    svc = services(request)
+    audit.seal(svc.db, svc.settings.audit_signing_key)
+    return audit.verify(svc.db, svc.settings.audit_signing_key)
 
 
 # ================================================================== test console

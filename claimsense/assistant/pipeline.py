@@ -40,6 +40,8 @@ class Assistant:
         self.breaker = CircuitBreaker()
         self.extractive = MockLLM()          # zero-cost, grounded answers when the model is unavailable
         self.metrics = None                  # observability.Metrics, set by Services
+        self.budget = None                   # budget.Budget: no model calls once the month's budget is used
+        self.rollout = None                  # rollout.Rollout: a candidate model being tried on live traffic
 
     def chat(self, conv_id: str | None, message: str, profile: dict | None = None,
              levers: Levers = Levers(), run: str = "live", user_id: int | None = None, db=None,
@@ -96,6 +98,8 @@ class Assistant:
         qvec = snap.index.embedder.embed_query(full_q)
         meter.embed_seconds += time.perf_counter() - te
         scope = f"{run}:" + SemanticCache.scope(snap.version, grade, tier) + (f":{scope_trip}" if scope_trip else "")
+        if self.kb.cache_epoch:                          # HR found a wrong answer: everything cached before is stale
+            scope += f":e{self.kb.cache_epoch}"
         if levers.cache:
             tc = time.perf_counter()
             hit, sim = self._cache_lookup(scope, qvec, full_q)
@@ -138,20 +142,24 @@ class Assistant:
                                      levers.trimming, params)
         gen = dict(question=focus, hits=hits, grade=grade, tier=tier, params=params)
         step("writing")
-        res, model, reason = self._generate(system, user, model, reason, gen)
+        trial = conv_id if run == "live" and not prewarm else None     # candidate models see live conversations only
+        res, model, reason = self._generate(system, user, model, reason, gen, trial)
         meter.calls += res.calls
         step("checking")
         ok, why = grounding.check(res.answer, res.citations, hits, params)
         if not ok and model not in (self.s.model_strong, "extractive"):
             model, reason = self.s.model_strong, f"{reason}; escalated ({why})"
-            res, model, reason = self._generate(system, user, model, reason, gen)
+            res, model, reason = self._generate(system, user, model, reason, gen, trial)
             meter.calls += res.calls
             ok, why = grounding.check(res.answer, res.citations, hits, params)
         if not ok:
             return self._finish(ctx, full_q, "fallback", FALLBACK, [], model, f"{reason}; {why}", grounded=False,
                                 hits=hits)
 
-        if levers.cache:
+        if trial and self.rollout is not None and model != "extractive" and self.rollout.picks("shadow", trial):
+            self.rollout.shadow(system, user, model, gen, res.citations)
+        # A quoted clause is a stand-in while the model is unavailable: do not keep serving it after recovery.
+        if levers.cache and model != "extractive":
             self._cache_store(scope, qvec, full_q, {"answer": res.answer, "citations": res.citations})
         return self._finish(ctx, full_q, "answer", res.answer, res.citations, model, reason, grounded=True,
                             hits=hits, root=question if not followup else None, used={"grade": grade, "tier": tier})
@@ -171,13 +179,23 @@ class Assistant:
         except Exception as e:  # noqa: BLE001
             log.warning("Semantic cache unavailable (%s); answer not cached", type(e).__name__)
 
-    def _generate(self, system, user, model, reason, gen):
+    def _generate(self, system, user, model, reason, gen, trial=None):
         """Call the model. If it is unavailable (outage, quota, timeout, or the circuit breaker is open), answer
         straight from the best retrieved clause instead of failing: grounded, cited, and free."""
-        if self.breaker.allow():
+        spent: list = []                                 # a rejected candidate answer is still paid for
+        why = "model unavailable"
+        if self.budget is not None and not self.budget.allows_model():
+            why = "monthly AI budget used"
+        elif trial and self.rollout is not None and self.rollout.picks("canary", trial):
+            res, usable = self.rollout.canary(system, user, model, gen)
+            if usable:
+                return res, model, f"{reason}; canary model {res.model}"
+            spent = res.calls if res else []
+        if why == "model unavailable" and self.breaker.allow():
             try:
                 res = self.llm.generate(system, user, model, **gen)
                 self.breaker.success()
+                res.calls = spent + res.calls
                 via = getattr(res, "provider", None)
                 if via and via != getattr(self.llm, "providers", [None])[0].name:
                     reason = f"{reason}; answered by backup provider {via}"
@@ -186,8 +204,8 @@ class Assistant:
                 self.breaker.failure()
                 log.warning("LLM call failed (%s); answering from the clause directly", type(e).__name__)
         res = self.extractive.generate(system, user, "extractive", **gen)
-        res.calls = []                                   # no model was paid for
-        return res, "extractive", f"{reason}; model unavailable, quoted the clause"
+        res.calls = spent                                # no model was paid for this text
+        return res, "extractive", f"{reason}; {why}, quoted the clause"
 
     # ------------------------------------------------------------------
     def _finish(self, ctx, full_q, outcome, answer, citations, model, reason, cache_hit=False, grounded=True,

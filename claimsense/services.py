@@ -5,19 +5,22 @@ import logging
 import threading
 
 from datetime import timedelta
+from urllib.parse import urlparse
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 
-from . import audit
+from . import analytics, audit
 from .assistant.llm import get_llm
 from .assistant.prewarm import Prewarmer
+from .assistant.rollout import Rollout, get_candidate
+from .budget import Budget
 from .observability import Metrics, service_gauges
 from .jobs import JobQueue
 from .pii import Redactor
 from .privacy import apply_retention
 from .assistant.pipeline import Assistant
-from .assistant.state import get_kv
+from .assistant.state import PrefixedKV, get_kv
 from .community import seed_channels
 from .config import Settings
 from .costs import Ledger
@@ -26,6 +29,7 @@ from .kb.knowledge import KnowledgeBase
 from .models import AuthSession, ConversationState, OAuthState, User
 from .rag.embed import get_embedder
 from .rag.retrieval import get_reranker
+from .storage import BlobStore
 from .security import RateLimiter, hash_password, password_problems
 
 log = logging.getLogger("claimsense")
@@ -39,31 +43,55 @@ DEMO_EMPLOYEES = [
 
 
 class Services:
-    def __init__(self, settings: Settings | None = None):
+    def __init__(self, settings: Settings | None = None, shared: "Services | None" = None):
+        """`shared`: the main company's Services. Other companies use its connection pool, search models, model
+        clients, Redis and metrics; everything that holds data or state is their own."""
         self.settings = s = settings or Settings()
         s.ensure_dirs()
         sqlite = s.database_url.startswith("sqlite")
         # SQLite connections are free (no server), so give every worker thread one; Postgres connections are a
         # shared server resource, so keep the per-process pool small (requests hold a connection only briefly).
         self.db = Database(s.database_url, max(s.db_pool_size, s.threadpool_size) if sqlite else s.db_pool_size,
-                           s.db_max_overflow)
+                           s.db_max_overflow, schema=s.db_schema, share=shared.db if shared else None,
+                           pgbouncer=s.db_pgbouncer)
         self.db.create_all()
-        self.embedder = get_embedder(s.embedder)
-        self.reranker = get_reranker(s.reranker)
-        self.llm = get_llm(s)
-        self.kv = get_kv(s)
-        self.ledger = Ledger(self.db)
-        self.kb = KnowledgeBase(s, self.db, self.embedder, self.reranker, self.llm)
+        self.replica = Database(s.database_replica_url, s.db_pool_size, s.db_max_overflow, schema=s.db_schema,
+                                share=shared.replica if shared else None, pgbouncer=s.db_pgbouncer
+                                ) if s.database_replica_url else None
+        self.embedder = shared.embedder if shared else get_embedder(s.embedder)
+        self.reranker = shared.reranker if shared else get_reranker(s.reranker)
+        self.llm = shared.llm if shared else get_llm(s)
+        self.candidate = shared.candidate if shared else get_candidate(s)
+        redis = None
+        if s.cache_backend == "redis":
+            redis = shared.redis if shared else get_kv(s)
+        self.redis = redis                       # the shared connection; self.kv is this company's view of it
+        self.kv = PrefixedKV(redis, f"{s.tenant}:") if redis is not None and s.tenant != "main" else redis or get_kv(s)
+        self.blobs = BlobStore(s)
+        self.budget = Budget(s, self.db)
+        self.rollout = Rollout(s, self.candidate, self.db)
+        self.ledger = Ledger(self.db, self.replica)
+        self.kb = KnowledgeBase(s, self.db, self.embedder, self.reranker, self.llm, self.blobs)
+        self.kb.budget = self.budget
         self.assistant = Assistant(s, self.kb, self.ledger, self.llm, self.kv)
+        self.assistant.budget, self.assistant.rollout = self.budget, self.rollout
         self.prewarm = Prewarmer(s, self.assistant, self.db)
         self.redactor = Redactor(self._directory_names, s.pii_ner)
         self.jobs = JobQueue(s, self.db)
         self.jobs.register("process_document", _with_failure(self.kb.run_processing_job, self.kb.processing_failed))
-        self.metrics = Metrics()
+        self.jobs.register(analytics.KIND, lambda _payload: analytics.export(
+            self.db, self.blobs.objects, s.tenant, read=self.replica))
+        self.metrics = shared.metrics if shared else Metrics()
         self._stopping = threading.Event()
-        self.metrics.collectors.append(service_gauges(self))
+        self.companies = lambda: [self]          # the company registry replaces this with every loaded company
+        if shared is None:
+            self.metrics.collectors.append(service_gauges(self))
         self.assistant.metrics = self.metrics
-        self.limiter = RateLimiter(self.kv if s.cache_backend == "redis" else None)
+        self.limiter = RateLimiter(redis, "" if s.tenant == "main" else f"{s.tenant}:")
+        # Browser addresses that mean this company (only used with TENANCY=multi).
+        self.own_hosts = {(urlparse(s.public_url).hostname or "").lower()} - {""}
+        if not s.is_production:
+            self.own_hosts |= {"localhost", "127.0.0.1"}
 
     def _directory_names(self) -> list[str]:
         """Full names of everyone with an account, so the masker can remove them from chat messages."""
@@ -80,6 +108,7 @@ class Services:
             self._seed_demo_employees()
             with self.db.session() as s:
                 seed_channels(s)
+                self.blobs.prepare(s)
             if self.settings.seed_sample_policies:
                 with self.db.session() as s:
                     admin = s.scalars(select(User).where(User.role == "admin").order_by(User.id)).first()
@@ -109,15 +138,23 @@ class Services:
                 kept = apply_retention(s, self.settings.chat_retention_days)
             if kept["conversations_deleted"] or kept["turns_anonymised"]:
                 log.info("Retention (%d days): %s", self.settings.chat_retention_days, kept)
+            if self.settings.analytics_export:
+                with self.db.session() as s:
+                    analytics.schedule(s, self.jobs)
+                self.jobs.wake()
             return kept
         except OperationalError as e:
             log.warning("Housekeeping skipped: %s", e.__class__.__name__)
             return {}
 
     def _housekeeping_loop(self) -> None:
-        while not self._stopping.wait(self.HOUSEKEEPING_HOURS * 3600):
+        hours = 0
+        while not self._stopping.wait(3600):
+            hours += 1
             try:
-                self.housekeeping()
+                audit.seal(self.db, self.settings.audit_signing_key)
+                if hours % self.HOUSEKEEPING_HOURS == 0:
+                    self.housekeeping()
             except Exception:  # noqa: BLE001
                 log.exception("Housekeeping failed")
 
@@ -156,6 +193,8 @@ class Services:
         self.prewarm.stop()
         self.jobs.stop()
         self._stopping.set()
+        if self.replica is not None:
+            self.replica.dispose()
         self.db.dispose()
 
 

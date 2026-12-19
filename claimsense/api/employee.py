@@ -19,6 +19,7 @@ from ..privacy import erase_history, export_user
 from ..db import utcnow
 from ..kb.knowledge import KnowledgeBase, Snapshot
 from ..models import Conversation, ConversationState, Message, User
+from . import reviews
 from .deps import current_user, get_db, services
 from .schemas import ChatIn, FeedbackIn
 
@@ -43,8 +44,8 @@ LEVERS_TTL = 3.0      # seconds; a change in Settings reaches this process at on
 
 
 def live_levers(s: Session, fresh: bool = False) -> Levers:
-    """The cost levers HR has switched on. Read on every chat, so cached briefly (keyed by database)."""
-    key = str(s.get_bind().url)
+    """The cost levers HR has switched on. Read on every chat, so cached briefly (keyed by database and company)."""
+    key = s.info["db_key"]
     hit = _LEVERS.get(key)
     if hit and not fresh and time.monotonic() - hit[0] < LEVERS_TTL:
         return hit[1]
@@ -54,7 +55,7 @@ def live_levers(s: Session, fresh: bool = False) -> Levers:
 
 
 def forget_levers(s: Session) -> None:
-    _LEVERS.pop(str(s.get_bind().url), None)
+    _LEVERS.pop(s.info["db_key"], None)
 
 
 def entitlements(snap: Snapshot, grade: str | None, city: str | None) -> list[dict]:
@@ -107,6 +108,9 @@ def _start_turn(body: ChatIn, request: Request, user: User, s: Session) -> tuple
     svc = services(request)
     if not svc.limiter.allow(f"chat:{user.id}", svc.settings.chat_per_minute, 60):
         raise HTTPException(429, "You are sending messages too quickly. Please wait a moment.")
+    company = svc.settings.company_chat_per_minute
+    if company > 0 and not svc.limiter.allow("chat-company", company, 60):
+        raise HTTPException(429, "The assistant is very busy right now. Please try again in a minute.")
     text, removed = svc.redactor.redact(" ".join(body.message.split()))
     if not text:
         raise HTTPException(400, "Type a question first")
@@ -135,8 +139,11 @@ def _run_turn(svc, user: User, conversation_id: str | None, text: str, removed: 
     reply = Message(conversation_id=conv.id, role="assistant", content=result["answer"],
                     meta={"type": result["type"], "citations": result["citations"], "kb_version": result["kb_version"],
                           "cost_inr": result["cost_inr"]["total"], "model": result["model"],
-                          "cache_hit": result["cache_hit"]})
+                          "cache_hit": result["cache_hit"], "standalone": result["standalone"]})
     s.add(reply)
+    if result["type"] == "fallback":                     # withheld by the grounding check: HR should look
+        s.flush()
+        reviews.add_item(s, reply, "fallback", user)
     conv.updated_at = utcnow()
     s.commit()
     return {"conversation_id": conv.id, "message_id": reply.id, "type": result["type"], "answer": result["answer"],
@@ -260,6 +267,7 @@ def feedback(message_id: int, body: FeedbackIn, user: User = Depends(current_use
     if m is None or m.role != "assistant" or m.conversation.user_id != user.id:
         raise HTTPException(404, "Message not found")
     m.feedback = 1 if body.helpful else -1
+    reviews.rating_changed(s, m, body.helpful, user)
     s.commit()
     return {"ok": True}
 

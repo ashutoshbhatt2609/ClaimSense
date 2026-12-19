@@ -44,7 +44,8 @@ class MemoryStore:
 class QdrantStore:
     name = "qdrant"
 
-    def __init__(self, url: str):
+    def __init__(self, url: str, tenant: str = "main"):
+        self.prefix = "claimsense" if tenant == "main" else f"claimsense_{tenant}"
         from qdrant_client import QdrantClient
 
         self.client = QdrantClient(url=url)
@@ -54,7 +55,7 @@ class QdrantStore:
         """One collection per policy version, so several API workers starting at once never wipe each other."""
         from qdrant_client import models as m
 
-        self.collection = f"claimsense_{version}_{dim}"
+        self.collection = f"{self.prefix}_{version}_{dim}"
         if self.client.collection_exists(self.collection):
             info = self.client.get_collection(self.collection)
             if (info.points_count or 0) > 0:
@@ -93,5 +94,5 @@ class QdrantStore:
 
 def get_store(settings):
     if settings.vector_backend == "qdrant":
-        return QdrantStore(settings.qdrant_url)
+        return QdrantStore(settings.qdrant_url, settings.tenant)
     return MemoryStore()

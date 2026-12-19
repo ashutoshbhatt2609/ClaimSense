@@ -29,9 +29,51 @@ jobs:
           PUBLIC_URL: https://claimsense.example.com
         run: python -m claimsense check
 
+  postgres:                # what SQLite cannot show: schemas per company, job locking, and a backup that restores
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: claimsense_test
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U ci -d claimsense_test" --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      PG: postgresql://ci:ci-only@localhost:5432
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Postgres tests
+        run: TEST_DATABASE_URL=$PG/claimsense_test python -m pytest tests/test_postgres.py
+      - name: Restore drill (back up two companies, restore into an empty database, verify)
+        env:
+          TENANCY: multi
+          PUBLIC_URL: http://localhost:8000
+          ADMIN_EMAIL: ci.admin@example.com
+          ADMIN_PASSWORD: Ci-Only-Pass-2048
+          AUDIT_SIGNING_KEY: ci-only-signing-key
+        run: |
+          db() { docker exec -i "${{ job.services.postgres.id }}" "$@"; }
+          db createdb -U ci drill && db createdb -U ci restored
+          export DATABASE_URL=$PG/drill
+          python -m claimsense init
+          python -m claimsense tenant add acme --name Acme --host acme.example.com --admin-email hr@acme.example > /dev/null
+          python -m claimsense verify | tee before.txt
+          db pg_dump -U ci -Fc drill > drill.dump
+          db pg_restore -U ci --exit-on-error -d restored < drill.dump
+          DATABASE_URL=$PG/restored python -m claimsense verify | tee after.txt
+          diff before.txt after.txt
+
   docker:
     runs-on: ubuntu-latest
-    needs: test
+    needs: [test, postgres]
     steps:
       - uses: actions/checkout@v4
       - name: Build image

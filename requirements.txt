@@ -6,6 +6,7 @@ python-multipart>=0.0.9
 sqlalchemy>=2.0.30,<2.1
 psycopg[binary]>=3.1           # Postgres driver (DATABASE_URL=postgresql+psycopg://...)
 argon2-cffi>=21.3
+cryptography>=42               # stored policy files are encrypted when DATA_ENCRYPTION_KEY or KMS_KEY_NAME is set
 numpy>=1.26
 scikit-learn>=1.3
 pypdf>=4.0

@@ -1,4 +1,4 @@
-import { api, errorBox, h, logo, GOOGLE_G, $ } from "./core.js";
+import { api, errorBox, h, logo, svg, GOOGLE_G, $ } from "./core.js";
 
 $("#brand").append(logo());
 
@@ -11,6 +11,9 @@ const ERRORS = {
   rate_limited: "Too many sign-in attempts. Wait a few minutes and try again.",
   invalid_token: "Google sign-in could not be verified. Please try again.",
   exchange_failed: "We couldn't reach Google just now. Please try again.",
+  sso_no_account: "You don't have a ClaimSense account yet, or it is switched off. Contact your HR team.",
+  sso_refused: "Your company's sign-in service didn't complete the sign-in. Please try again.",
+  sso_unavailable: "We couldn't reach your company's sign-in service. Please try again in a few minutes.",
   google_error: "Google sign-in didn't complete. Please try again.",
 };
 
@@ -25,12 +28,13 @@ if (err) {
 }
 
 api.get("/api/auth/providers").then((p) => {
-  if (!p.google) return;
-  const href = `/api/auth/google/start${safeNext ? `?next=${encodeURIComponent(safeNext)}` : ""}`;
-  $("#sso").append(
-    h("a", { class: "btn google", href }, h("span", { class: "g", html: GOOGLE_G }), "Continue with Google"),
-    h("p", { class: "small muted", style: { margin: "-4px 0 0" } }, "No account yet? Continue with Google and send your HR team a request."),
-    h("div", { class: "divider" }, h("span", {}, "or use your password")));
+  if (!p.google && !p.sso) return;
+  const href = (kind) => `/api/auth/${kind}/start${safeNext ? `?next=${encodeURIComponent(safeNext)}` : ""}`;
+  if (p.sso) $("#sso").append(h("a", { class: "btn google", href: href("sso") }, svg("key"), `Continue with ${p.sso}`));
+  if (p.google) $("#sso").append(
+    h("a", { class: "btn google", href: href("google") }, h("span", { class: "g", html: GOOGLE_G }), "Continue with Google"),
+    h("p", { class: "small muted", style: { margin: "-4px 0 0" } }, "No account yet? Continue with Google and send your HR team a request."));
+  $("#sso").append(h("div", { class: "divider" }, h("span", {}, "or use your password")));
   $("#sso").classList.remove("hidden");
 }).catch(() => {});
 

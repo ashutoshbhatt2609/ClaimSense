@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -43,6 +44,31 @@ class Settings:
     seed_sample_policies: bool = field(default_factory=lambda: _b("SEED_SAMPLE_POLICIES", True))
     web_dir: Path = field(default_factory=lambda: Path(_env("WEB_DIR", str(ROOT / "web"))))
 
+    # ---- Companies (claimsense/tenants.py) ----
+    tenancy: str = field(default_factory=lambda: _env("TENANCY", "single").lower())       # single | multi
+    tenant: str = "main"                  # which company this Settings belongs to (set by the tenant registry)
+    db_schema: str = field(default_factory=lambda: _env("DB_SCHEMA", ""))                 # Postgres schema; "" = public
+    # Read-only copy of the database for dashboards and exports, and PgBouncer (transaction pooling) support.
+    database_replica_url: str = field(default_factory=lambda: _env("DATABASE_REPLICA_URL", ""))
+    db_pgbouncer: bool = field(default_factory=lambda: _b("DB_PGBOUNCER", False))
+
+    # ---- Stored files (claimsense/storage.py) ----
+    file_storage: str = field(default_factory=lambda: _env("FILE_STORAGE", "db").lower())  # db | disk | s3 | gcs
+    storage_bucket: str = field(default_factory=lambda: _env("STORAGE_BUCKET", ""))
+    storage_endpoint: str = field(default_factory=lambda: _env("STORAGE_ENDPOINT", ""))    # S3-compatible servers (MinIO)
+    # Master key that wraps each company's data key: 32 random bytes, base64. Or a Google Cloud KMS key name.
+    data_encryption_key: str = field(default_factory=lambda: _env("DATA_ENCRYPTION_KEY", ""))
+    kms_key_name: str = field(default_factory=lambda: _env("KMS_KEY_NAME", ""))
+    analytics_export: bool = field(default_factory=lambda: _b("ANALYTICS_EXPORT", False))
+    audit_signing_key: str = field(default_factory=lambda: _env("AUDIT_SIGNING_KEY", ""))
+
+    # ---- Company sign-in (OpenID Connect: Entra, Okta, Google Workspace) and SCIM provisioning ----
+    oidc_issuer: str = field(default_factory=lambda: _env("OIDC_ISSUER", ""))
+    oidc_client_id: str = field(default_factory=lambda: _env("OIDC_CLIENT_ID", ""))
+    oidc_client_secret: str = field(default_factory=lambda: _env("OIDC_CLIENT_SECRET", ""))
+    oidc_name: str = field(default_factory=lambda: _env("OIDC_NAME", "your company account"))
+    scim_token: str = field(default_factory=lambda: _env("SCIM_TOKEN", ""))
+
     # ---- Accounts ----
     admin_email: str = field(default_factory=lambda: _env("ADMIN_EMAIL", ""))
     admin_password: str = field(default_factory=lambda: _env("ADMIN_PASSWORD", ""))
@@ -62,9 +88,28 @@ class Settings:
     # person must still have an account that HR created.
     google_allowed_domains: str = field(default_factory=lambda: _env("GOOGLE_ALLOWED_DOMAINS", ""))
     chat_per_minute: int = field(default_factory=lambda: int(_f("CHAT_PER_MINUTE", 30)))
+    # Whole-company limits (0 = none). At 80% of the AI budget HR sees a warning; at 100% answers keep coming, but
+    # only from the cache, the limits table or a quoted clause, until the next month (claimsense/budget.py).
+    company_chat_per_minute: int = field(default_factory=lambda: int(_f("COMPANY_CHAT_PER_MINUTE", 0)))
+    monthly_ai_budget_inr: float = field(default_factory=lambda: _f("MONTHLY_AI_BUDGET_INR", 0))
 
     # ---- Providers (every one has a local fallback, so the app runs with no external services) ----
-    llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "mock"))        # mock | gemini
+    llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "mock"))        # mock | gemini | vertex | selfhosted
+    # vertex: Gemini on Google Cloud in a chosen region, signed in with the server's own Google Cloud identity.
+    vertex_project: str = field(default_factory=lambda: _env("VERTEX_PROJECT", ""))
+    vertex_location: str = field(default_factory=lambda: _env("VERTEX_LOCATION", "asia-south1"))
+    # selfhosted: your own OpenAI-compatible server (vLLM, Ollama). SOVEREIGN=1 refuses any setting that would send
+    # data outside the customer's network.
+    llm_base_url: str = field(default_factory=lambda: _env("LLM_BASE_URL", ""))
+    llm_api_key: str = field(default_factory=lambda: _env("LLM_API_KEY", ""))
+    sovereign: bool = field(default_factory=lambda: _b("SOVEREIGN", False))
+    # Trying a new model on live traffic (claimsense/assistant/rollout.py).
+    candidate_mode: str = field(default_factory=lambda: _env("CANDIDATE_MODE", "off").lower())    # off | shadow | canary
+    candidate_percent: float = field(default_factory=lambda: _f("CANDIDATE_PERCENT", 5))
+    candidate_model_lite: str = field(default_factory=lambda: _env("CANDIDATE_MODEL_LITE", ""))
+    candidate_model_strong: str = field(default_factory=lambda: _env("CANDIDATE_MODEL_STRONG", ""))
+    price_candidate_lite: tuple = field(default_factory=lambda: (_f("PRICE_CANDIDATE_LITE_IN", 0.10), _f("PRICE_CANDIDATE_LITE_OUT", 0.40)))
+    price_candidate_strong: tuple = field(default_factory=lambda: (_f("PRICE_CANDIDATE_STRONG_IN", 0.30), _f("PRICE_CANDIDATE_STRONG_OUT", 2.50)))
     gemini_api_key: str = field(default_factory=lambda: _env("GEMINI_API_KEY", ""))
     model_lite: str = field(default_factory=lambda: _env("MODEL_LITE", "gemini-2.5-flash-lite"))
     model_strong: str = field(default_factory=lambda: _env("MODEL_STRONG", "gemini-2.5-flash"))
@@ -143,6 +188,10 @@ class Settings:
         return bool(self.google_client_id and self.google_client_secret)
 
     @property
+    def oidc_enabled(self) -> bool:
+        return bool(self.oidc_issuer and self.oidc_client_id and self.oidc_client_secret)
+
+    @property
     def google_domains(self) -> set[str]:
         return {d.strip().lower().lstrip("@") for d in self.google_allowed_domains.split(",") if d.strip()}
 
@@ -185,7 +234,9 @@ class Settings:
 
     def validate(self) -> list[str]:
         """Problems that must stop a production start."""
-        problems = []
+        problems = self._option_problems()
+        if self.sovereign:
+            problems += self._sovereign_problems()
         if self.is_production:
             if not self.cookie_secure:
                 problems.append("COOKIE_SECURE must be on in production (serve over HTTPS)")
@@ -202,6 +253,68 @@ class Settings:
             if self.llm_fallback_url and not self.llm_fallback_url.startswith(("https://", "http://")):
                 problems.append("LLM_FALLBACK_URL must start with https:// (or http:// for a private network)")
         return problems
+
+
+    def _option_problems(self) -> list[str]:
+        def one_of(name: str, value: str, allowed: tuple) -> None:
+            if value not in allowed:
+                out.append(f"{name} must be one of: {', '.join(allowed)}")
+
+        def needs(name: str, value, when: bool, because: str) -> None:
+            if when and not value:
+                out.append(f"{name} is required when {because}")
+
+        out: list[str] = []
+        one_of("TENANCY", self.tenancy, ("single", "multi"))
+        one_of("LLM_PROVIDER", self.llm_provider, ("mock", "gemini", "vertex", "selfhosted"))
+        one_of("FILE_STORAGE", self.file_storage, ("db", "disk", "s3", "gcs"))
+        one_of("CANDIDATE_MODE", self.candidate_mode, ("off", "shadow", "canary"))
+        needs("LLM_BASE_URL", self.llm_base_url, self.llm_provider == "selfhosted", "LLM_PROVIDER=selfhosted")
+        needs("VERTEX_PROJECT", self.vertex_project, self.llm_provider == "vertex", "LLM_PROVIDER=vertex")
+        needs("STORAGE_BUCKET", self.storage_bucket, self.file_storage in ("s3", "gcs"), "FILE_STORAGE is s3 or gcs")
+        needs("CANDIDATE_MODEL_LITE", self.candidate_model_lite, self.candidate_mode != "off", "CANDIDATE_MODE is on")
+        if self.db_schema and not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}", self.db_schema):
+            out.append("DB_SCHEMA must be lowercase letters, digits and underscores")
+        if self.analytics_export and self.file_storage == "db":
+            out.append("ANALYTICS_EXPORT needs FILE_STORAGE=disk, s3 or gcs to write to")
+        if self.oidc_issuer:
+            if not self.oidc_issuer.startswith("https://"):
+                out.append("OIDC_ISSUER must start with https://")
+            if any(x in self.oidc_issuer for x in ("/common", "/organizations", "/consumers")):
+                out.append("OIDC_ISSUER must name your own Entra tenant, not /common: anyone could sign in")
+        if self.scim_token and len(self.scim_token) < 32:
+            out.append("SCIM_TOKEN must be at least 32 characters")
+        return out
+
+    def _sovereign_problems(self) -> list[str]:
+        """SOVEREIGN=1 promises that nothing leaves the customer's network: refuse to start if a setting breaks that."""
+        out = []
+        for name, url in (("LLM_BASE_URL", self.llm_base_url), ("LLM_FALLBACK_URL", self.llm_fallback_url),
+                          ("STORAGE_ENDPOINT", self.storage_endpoint), ("OTEL_EXPORTER_OTLP_ENDPOINT", self.otel_endpoint)):
+            if url and not is_private_url(url):
+                out.append(f"SOVEREIGN=1: {name} must be a private address")
+        if self.llm_provider not in ("selfhosted", "mock"):
+            out.append("SOVEREIGN=1: LLM_PROVIDER must be selfhosted")
+        if self.sentry_dsn:
+            out.append("SOVEREIGN=1: SENTRY_DSN must be empty")
+        if self.google_enabled:
+            out.append("SOVEREIGN=1: turn off Google sign-in (use OIDC_ISSUER with the customer's identity provider)")
+        if self.file_storage == "gcs" or self.kms_key_name or (self.file_storage == "s3" and not self.storage_endpoint):
+            out.append("SOVEREIGN=1: use FILE_STORAGE=db, disk, or s3 with a private STORAGE_ENDPOINT, and no KMS_KEY_NAME")
+        return out
+
+
+def is_private_url(url: str) -> bool:
+    """A host on a private network: a private or loopback IP, a bare container name, or an internal-only suffix."""
+    import ipaddress
+    from urllib.parse import urlparse
+
+    host = urlparse(url).hostname or ""
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_private or ip.is_loopback
+    except ValueError:
+        return bool(host) and ("." not in host or host.endswith((".internal", ".local", ".svc", ".lan")))
 
 
 @dataclass(frozen=True)

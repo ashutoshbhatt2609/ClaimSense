@@ -26,6 +26,8 @@ class User(Base):
     city: Mapped[str | None] = mapped_column(String(80), nullable=True)
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     google_sub: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)   # linked Google account
+    sso_sub: Mapped[str | None] = mapped_column(String(300), nullable=True, unique=True)     # "<issuer>|<subject>" (company SSO)
+    external_id: Mapped[str | None] = mapped_column(String(200), nullable=True)              # id in the company directory (SCIM)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
     invite_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
@@ -39,7 +41,7 @@ class User(Base):
     def status(self) -> str:
         if not self.is_active:
             return "deactivated"
-        if not self.password_hash and not self.google_sub:
+        if not self.password_hash and not self.google_sub and not self.sso_sub:
             return "invited"
         return "active"
 
@@ -107,6 +109,8 @@ class DocumentFile(Base):
     content: Mapped[bytes] = mapped_column(LargeBinary)
     size_bytes: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    location: Mapped[str | None] = mapped_column(String(300), nullable=True)   # key in object storage (content is then empty)
+    enc: Mapped[str | None] = mapped_column(String(16), nullable=True)         # how it is encrypted; see storage.py
 
 
 class ClauseRow(Base):
@@ -243,6 +247,55 @@ class Turn(Base):
     infra_amortised: Mapped[float] = mapped_column(Float, default=0.0)
     total: Mapped[float] = mapped_column(Float, default=0.0)
     latency_ms: Mapped[float] = mapped_column(Float, default=0.0)
+
+
+class ModelTrial(Base):
+    """One answer by a candidate model, shadow or canary (assistant/rollout.py). Statistics only, no text."""
+    __tablename__ = "model_trials"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ts: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    mode: Mapped[str] = mapped_column(String(16))                              # shadow | canary
+    model: Mapped[str] = mapped_column(String(64))
+    grounded: Mapped[bool] = mapped_column(Boolean)
+    same_source: Mapped[bool | None] = mapped_column(Boolean, nullable=True)   # cited the same clause as the live answer
+    latency_ms: Mapped[float] = mapped_column(Float, default=0.0)
+    cost_inr: Mapped[float] = mapped_column(Float, default=0.0)
+
+
+class ReviewItem(Base):
+    """An answer HR should look at: rated not helpful, or withheld because it failed the grounding check."""
+    __tablename__ = "review_items"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    message_id: Mapped[int | None] = mapped_column(Integer, nullable=True, unique=True)
+    conversation_id: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    reason: Mapped[str] = mapped_column(String(16))                            # not_helpful | fallback
+    question: Mapped[str] = mapped_column(Text)                                # masked, and complete if it was a follow-up
+    answer: Mapped[str] = mapped_column(Text)
+    citations: Mapped[list] = mapped_column(JSON, default=list)
+    grade: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    city: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    kb_version: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    status: Mapped[str] = mapped_column(String(16), default="open", index=True)   # open | corrected | fine | dismissed
+    expected: Mapped[dict] = mapped_column(JSON, default=dict)                 # {"type", "clauses", "must"}: the test case
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    resolved_by: Mapped[str | None] = mapped_column(String(254), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class AuditSeal(Base):
+    """A fingerprint of a run of audit entries, chained to the seal before it (audit.py)."""
+    __tablename__ = "audit_seals"
+
+    from_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    to_id: Mapped[int] = mapped_column(Integer)
+    entries: Mapped[int] = mapped_column(Integer)
+    digest: Mapped[str] = mapped_column(String(64))
+    signed: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class AuditLog(Base):

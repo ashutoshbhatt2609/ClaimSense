@@ -17,3 +17,9 @@ venv/
 # tooling
 .claude/settings.local.json
 node_modules/
+
+# infrastructure
+.terraform/
+*.tfstate*
+*.tfvars
+deploy/sovereign/certs/

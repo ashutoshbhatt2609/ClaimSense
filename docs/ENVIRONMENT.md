@@ -16,7 +16,7 @@ On Render, the Blueprint (`addons/deploy/render-free.yaml`) sets everything mark
 | `PUBLIC_URL` | `https://<your-app>.onrender.com` | auto (falls back to Render's own address) | Set it yourself only with a custom domain |
 | `APP_ENV` | `production` | auto | — |
 | `COOKIE_SECURE` | `1` | auto | — |
-| `LLM_PROVIDER` | `gemini` (`mock` = offline, free, no key) | auto | — |
+| `LLM_PROVIDER` | `gemini` (`mock` = offline, free, no key; `vertex` and `selfhosted`: section 5) | auto | — |
 
 Production refuses to start if any of these is wrong:
 - `COOKIE_SECURE` is off.
@@ -83,7 +83,65 @@ Set both Google values or neither. Only people HR has added (invited or imported
 | `CACHE_THRESHOLD` | `0.86` | How similar a question must be to reuse a cached answer |
 | `REFUSE_BELOW` | `0.34` | If less than this share of the question's words (rare words count for more) appear in the matched clauses, the assistant says it does not know |
 
-## 5. Cost model (for the dashboard; update with today's prices)
+## 5. Larger and multi-company deployments (all optional, all off by default)
+
+**Several companies on one deployment**
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TENANCY` | `single` | `multi`: each company gets its own address, database schema, settings and keys. Add one with `python -m claimsense tenant add acme --host acme.example.com --admin-email hr@acme.com`. Change one with `tenant set acme monthly_ai_budget_inr=5000` |
+| `TENANT_<NAME>_OIDC_CLIENT_SECRET`, `TENANT_<NAME>_SCIM_TOKEN` | empty | That company's secrets. Sign-in settings are never inherited from the main company |
+| `TENANT_<NAME>_DATABASE_URL` | empty | Give this company a database of its own |
+| `DB_SCHEMA` | empty | Postgres schema for the main company (empty = `public`) |
+
+Not settable per company: model, prices and email domain of the main company. Google sign-in works only at addresses added to the Google OAuth client.
+
+**Spending**
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MONTHLY_AI_BUDGET_INR` | `0` (no limit) | HR is warned at 80%. At 100%, employees get cached answers, limits and quoted clauses until the next month. The total is re-read every 30 seconds, so it can overshoot slightly |
+| `COMPANY_CHAT_PER_MINUTE` | `0` (no limit) | Messages per minute for the whole company |
+
+**Where the model runs**
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `LLM_PROVIDER=vertex` with `VERTEX_PROJECT`, `VERTEX_LOCATION` | — / `asia-south1` | Gemini through Google Cloud in the chosen region, using the server's own identity (no API key). Needs `requirements-cloud.txt` |
+| `LLM_PROVIDER=selfhosted` with `LLM_BASE_URL`, `LLM_API_KEY` | — | Your own model server (vLLM, Ollama) |
+| `SOVEREIGN` | `0` | `1`: refuse to start if any setting would send data outside the private network |
+| `CANDIDATE_MODE` | `off` | Try a new model. `shadow`: it answers in the background and only statistics are kept. `canary`: it answers real employees, and every answer must still pass the grounding check. A canary stops itself if too many fail |
+| `CANDIDATE_PERCENT`, `CANDIDATE_MODEL_LITE`, `CANDIDATE_MODEL_STRONG` | see `config.py` | Share of conversations, and the models to try |
+| `PRICE_CANDIDATE_LITE_IN/_OUT`, `PRICE_CANDIDATE_STRONG_IN/_OUT` | see `config.py` | The candidate's prices in USD per 1M tokens |
+
+**Files and keys**
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `FILE_STORAGE` | `db` | Where uploaded policy files go: `db`, `disk`, `s3` or `gcs` |
+| `STORAGE_BUCKET`, `STORAGE_ENDPOINT` | empty | Bucket for `s3`/`gcs`; endpoint for S3-compatible servers such as MinIO |
+| `DATA_ENCRYPTION_KEY` | empty | Encrypts stored files with a separate key per company. How to create and change it: top of `claimsense/storage.py`. **Losing it loses the files.** Secret |
+| `KMS_KEY_NAME` | empty | Use a Google Cloud KMS key instead |
+| `AUDIT_SIGNING_KEY` | empty | Signs the hourly audit seals, so that someone with database access cannot forge them. Secret |
+| `ANALYTICS_EXPORT` | `0` | `1`: write cost and feedback statistics (no text, no names) to `FILE_STORAGE` every 6 hours, as files BigQuery or Athena can load |
+
+After changing any of the first three, run `python -m claimsense storage-migrate`.
+
+**Company sign-in and directory**
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_NAME` | empty | Sign-in through Microsoft Entra, Okta, Google Workspace or Keycloak. Redirect address: `<PUBLIC_URL>/api/auth/sso/callback`. The Entra issuer is `https://login.microsoftonline.com/<tenant-id>/v2.0`. SAML is not supported |
+| `SCIM_TOKEN` | empty | Lets the company directory add, update and remove employees at `<PUBLIC_URL>/scim/v2`. At least 32 random characters. Secret |
+
+**Database**
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DATABASE_REPLICA_URL` | empty | HR dashboards read from this copy. If it is down they use the main database |
+| `DB_PGBOUNCER` | `0` | `1` when `DATABASE_URL` points at PgBouncer in transaction mode |
+
+## 6. Cost model (for the dashboard; update with today's prices)
 
 `USD_INR`, `PRICE_LITE_IN`, `PRICE_LITE_OUT`, `PRICE_STRONG_IN`, `PRICE_STRONG_OUT` (USD per million tokens), `CPU_INR_PER_SEC`, `VECTOR_INR_PER_OP`, `INFRA_INR_PER_MONTH`, `QUERIES_PER_MONTH`, `QUERIES_PER_POLICY_VERSION`.
 

@@ -2,7 +2,7 @@
 
 Goal: serve **100,000+ employees a month** (designed to grow to 1M) across many companies, with **99.9% availability**, **answers in under 2.5 s for 95% of questions**, and **privacy by design** (data in India, isolated per company, never used for model training).
 
-Status legend: ✅ done · 🔨 in progress · ⬜ planned
+Status legend: ✅ built and tested here · 🔨 written, still needs an account, hardware or outside firm to finish
 
 ---
 
@@ -12,7 +12,7 @@ Status legend: ✅ done · 🔨 in progress · ⬜ planned
 2. **Nothing talks to an AI provider directly.** One LLM gateway handles routing, failover, quotas, cost metering and the PII guard.
 3. **Stateless services.** All state is in Postgres, Redis and object storage, so any copy serves any request and copies scale up and down freely.
 4. **Separate the fast path from the slow path.** Chat answers in seconds; uploads, OCR and indexing run in background workers.
-5. **Isolation by default.** Every row, vector, cache key, file and log line carries a tenant ID, and the database enforces it.
+5. **Isolation by default.** Every company has its own database schema, cache keys, files, encryption key and audit log.
 6. **The model sees as little as possible.** Masked question plus policy clauses; never names, IDs or history.
 7. **Every change is measured.** The evaluation gate, live quality signals and cost per tenant decide what ships.
 
@@ -23,7 +23,7 @@ Status legend: ✅ done · 🔨 in progress · ⬜ planned
                                                     └▶ admin service ─▶ job queue ─▶ ingestion workers
  chat service ─▶ retrieval (vector DB + BM25, per tenant)
  chat service ─▶ LLM gateway ─▶ Gemini (Vertex AI, India) │ 2nd provider │ self-hosted model (GPU) │ quote clause
- data: Postgres primary + replicas + PgBouncer (row-level security) · object storage (per-tenant keys) · analytics queue → warehouse
+ data: Postgres primary + replicas + PgBouncer (a schema per company) · object storage (per-tenant keys) · analytics queue → warehouse
  observability: OpenTelemetry traces, metrics, logs, alerts on every service
 ```
 
@@ -59,26 +59,26 @@ Measured today: ~66 answers/s per worker, 0 errors at 500 simultaneous chats (`d
 
 ### Phase 2 · Multi-company platform in India (months 2–3)
 
-| # | Work item | How | Status |
-|---|---|---|---|
-| 2.1 | **Multi-tenancy** | `tenant_id` on every table, Postgres row-level security, tenant in cache keys, vector filters, queue messages and logs; per-tenant settings, budgets and retention | ⬜ |
+| # | Work item | How | Files | Status |
+|---|---|---|---|---|
+| 2.1 | **Multi-tenancy** | Each company has its own Postgres schema, cache prefix, rate limits, job queue, audit log, settings and data key, chosen by the address in the browser. **Changed from the plan:** schemas instead of a `tenant_id` column with row-level security, because a forgotten filter then cannot leak data, one company can be restored or deleted alone, and existing queries stay as they are. Limit: thousands of companies on one database would need splitting. Managed from the command line | `tenants.py`, `services.py`, `db.py`, `cli.py`, `tests/test_tenants.py`, `tests/test_postgres.py` | ✅ |
 | 2.2 | **Background job queue** | An upload now only stores the file and queues a job, then returns; a worker extracts, splits, tags and reads limits, and the HR page refreshes itself until it's done. The queue lives in the database (no extra service): Postgres workers claim jobs with `FOR UPDATE SKIP LOCKED`, so any number of instances share it safely. Failed jobs retry with a growing delay (`JOB_MAX_ATTEMPTS`), then the document shows HR why; jobs left by a crashed worker are picked up again after `JOB_TIMEOUT_SECONDS`. Workers run inside each web process (`JOB_WORKERS=1`) or as a separate service (`JOB_WORKERS=0` + `python -m claimsense worker`). `JOB_MODE=inline` keeps the old behaviour. Cache warming already ran in the background (1.3) | `claimsense/jobs.py`, `models.py` (Job), `kb/knowledge.py`, `api/admin.py`, `admin.js`, `cli.py`, `tests/test_jobs.py` | ✅ |
-| 2.3 | **Object storage + per-tenant keys** | Policy files move from Postgres to object storage, encrypted with a per-tenant key in a key-management service (envelope encryption; deleting the key shreds the data) | ⬜ |
-| 2.4 | **India region** | Containers + managed Postgres + Redis + KMS in an India cloud region; Gemini through Vertex AI in-region with no-training, no-retention terms | ⬜ |
-| 2.5 | **SSO and SCIM** | SAML/OIDC for Google Workspace, Microsoft Entra, Okta; SCIM provisioning keeps grades, cities and leavers in sync | ⬜ |
-| 2.6 | **Per-tenant quotas and budgets** | Token-bucket limits and monthly AI budgets per company in the gateway; alert at 80%, cheaper layers only at 100% | ⬜ |
-| 2.7 | **Read replicas + PgBouncer** | Dashboards and history read from replicas; connection pooling in front of Postgres | ⬜ |
-| 2.8 | **Async analytics** | Cost rows and feedback go through a queue into a warehouse | ⬜ |
+| 2.3 | **Object storage + per-tenant keys** | Policy files in the database, on disk, S3 or Google Cloud Storage, encrypted with a key per company that is itself locked by `DATA_ENCRYPTION_KEY` or Cloud KMS. Covers original files only; clause text, chats and accounts rely on database disk encryption | `storage.py`, `kb/knowledge.py`, `tests/test_storage.py` | ✅ |
+| 2.4 | **India region** | Terraform for Mumbai: Cloud Run, Cloud SQL, Redis, Cloud Storage, secrets, load balancer, alerts. Gemini through Vertex AI in a chosen region. **Never applied: needs your Google Cloud account** | `infra/gcp/`, `assistant/llm.py` (VertexLLM) | 🔨 written |
+| 2.5 | **SSO and SCIM** | OpenID Connect sign-in (Entra, Okta, Google Workspace, Keycloak) and SCIM 2.0 for joiners, changes and leavers. SAML not built, since those providers all offer OpenID Connect. **Not yet tried against a real Entra or Okta account** | `api/oidc.py`, `api/scim.py`, `tests/test_sso_scim.py` | ✅ |
+| 2.6 | **Per-tenant quotas and budgets** | Monthly AI budget per company: warning at 80%, cheaper layers only at 100%. Messages per minute for a whole company | `budget.py`, `pipeline.py`, `api/employee.py`, `tests/test_operations.py` | ✅ |
+| 2.7 | **Read replicas + PgBouncer** | HR cost dashboards read from `DATABASE_REPLICA_URL` and fall back to the main database. `DB_PGBOUNCER=1` for transaction pooling. Chat history still reads the main database, so people always see their latest message | `costs.py`, `db.py`, `services.py` | ✅ |
+| 2.8 | **Async analytics** | Every 6 hours a job writes new cost rows and feedback to object storage as compressed files BigQuery or Athena can load. Statistics only: no questions, no names | `analytics.py`, `tests/test_storage.py` | ✅ |
 
 ### Phase 3 · Enterprise (months 4–6) → 1M+ users
 
-| # | Work item | How | Status |
-|---|---|---|---|
-| 3.1 | **Dedicated and sovereign tiers** | Own schema or own deployment per customer; sovereign tier runs in the customer's cloud with a self-hosted model (vLLM on GPU) and no external AI calls | ⬜ |
-| 3.2 | **Disaster recovery** | Multi-zone, point-in-time recovery (RPO ≤ 5 min), standby in a second Indian region (RTO ≤ 1 h), blue-green deploys, monthly failover drills | ⬜ |
-| 3.3 | **Model lifecycle** | Shadow testing and canary rollout (5% → 25% → 100%) for new models, scored against the evaluation set | ⬜ |
-| 3.4 | **Human review loop** | Low-confidence and 👎 answers go to an HR review queue; corrections become new test cases | ⬜ |
-| 3.5 | **Compliance** | Penetration tests, DPDP Act processes (notice, rights, breach response, processor agreements), ISO 27001 / SOC 2 readiness | ⬜ |
+| # | Work item | How | Files | Status |
+|---|---|---|---|---|
+| 3.1 | **Dedicated and sovereign tiers** | Own schema (default), own database (`TENANT_<NAME>_DATABASE_URL`) or own deployment. Customer's own network: Docker Compose with a vLLM model and no route to the internet; `SOVEREIGN=1` refuses outside services. **Not yet run on a GPU server** | `config.py`, `deploy/sovereign/` | 🔨 written |
+| 3.2 | **Disaster recovery** | Runbook, two-zone database, Delhi standby, point-in-time recovery, and `claimsense verify` after a restore. CI backs up and restores two companies on every change. **Failover never timed, so RPO and RTO are still targets** | `docs/DISASTER_RECOVERY.md`, `infra/gcp/`, `cli.py`, `ci.yml` | 🔨 written |
+| 3.3 | **Model lifecycle** | `CANDIDATE_MODE=shadow` compares a new model silently; `canary` gives it a share of conversations. Every canary answer must pass the grounding check, or the current model answers instead; it stops itself if too many fail. Raising the share is a manual setting | `assistant/rollout.py`, `tests/test_operations.py` | ✅ |
+| 3.4 | **Human review loop** | HR portal → Answer reviews: answers rated not helpful, and answers withheld by the grounding check. Marking one wrong saves a test case, clears cached answers, and can be run with `eval_plus --sets reviewed` | `api/reviews.py`, `admin.js`, `tests/test_operations.py` | ✅ |
+| 3.5 | **Compliance** | DPDP duties, breach runbook, draft employee notice, control list, sealed audit log, weekly dependency scan. **Penetration test, ISO 27001, SOC 2 and contracts need outside firms** | `docs/COMPLIANCE.md`, `audit.py`, `security.yml` | 🔨 needs auditors |
 
 ---
 
@@ -87,13 +87,13 @@ Measured today: ~66 answers/s per worker, 0 errors at 500 simultaneous chats (`d
 | Control | Today | Target |
 |---|---|---|
 | What the model sees | masked question + clauses (numbers, IDs, names, addresses) | same, with ML entity detection on by default |
-| Where data lives | Render, Singapore | India region; sovereign tier in the customer's own cloud |
-| Encryption | TLS in transit; provider-managed at rest | per-tenant keys in KMS, crypto-shredding on exit |
-| Company isolation | one deployment per company | tenant ID + Postgres row-level security; dedicated tiers |
-| Identity | invite-only, Google sign-in, HR-approved access requests | SSO (SAML/OIDC) + SCIM |
+| Where data lives | Render, Singapore (India setup written, not applied) | India region; sovereign tier in the customer's own cloud |
+| Encryption | TLS in transit; provider-managed at rest; policy files also with a key per company when set | the same for every deployment, key in KMS |
+| Company isolation | a schema per company, or its own database or deployment | a database login per company |
+| Identity | invite-only, Google sign-in, HR-approved access requests, company SSO (OIDC) + SCIM | tried with each customer's provider |
 | AI provider terms | Gemini API | Vertex AI enterprise terms: no training, no retention; DPA with every sub-processor |
-| Retention | `CHAT_RETENTION_DAYS` automatic deletion; employees download or delete their own data | per-company retention periods |
-| Audit | audit log with CSV export | append-only, tamper-evident, exportable for auditors |
+| Retention | automatic deletion, set per company; employees download or delete their own data | periods agreed with each company |
+| Audit | audit log with CSV export, sealed hourly so changes show | seals also copied outside the database |
 
 ## 6. Reliability targets
 

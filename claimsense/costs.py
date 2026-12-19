@@ -1,15 +1,19 @@
 """Cost accounting: every turn is priced in full, not just the LLM call (brief: full cost accounting)."""
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from dataclasses import dataclass, field
 from datetime import timedelta
 
 from sqlalchemy import Integer, cast, delete, func, select
+from sqlalchemy.exc import OperationalError, TimeoutError as PoolTimeout
 
 from .db import Database, utcnow
 from .models import Turn
+
+log = logging.getLogger("claimsense.costs")
 
 COMPONENTS = ["llm", "embedding", "vector_db", "rerank_cpu", "ingestion_amortised", "infra_amortised"]
 VARIABLE = ["llm", "embedding", "vector_db", "rerank_cpu"]
@@ -42,8 +46,8 @@ class Meter:
 class Ledger:
     STATS_TTL = 4.0          # seconds; every open dashboard polls every 5 s, they share one query per window
 
-    def __init__(self, db: Database):
-        self.db = db
+    def __init__(self, db: Database, replica: Database | None = None):
+        self.db, self.replica = db, replica      # dashboards read the replica when there is one
         self._stats_cache: dict[tuple, tuple[float, dict]] = {}
         self._stats_lock = threading.Lock()
 
@@ -71,14 +75,21 @@ class Ledger:
         hit = self._stats_cache.get(key)
         if hit and time.monotonic() - hit[0] < self.STATS_TTL:
             return hit[1]
-        out = self._stats(run, days)
+        out = None
+        if self.replica is not None:
+            try:
+                out = self._stats(run, days, self.replica)
+            except (OperationalError, PoolTimeout) as e:
+                log.warning("Read replica unavailable (%s); reading the main database", type(e).__name__)
+        if out is None:
+            out = self._stats(run, days, self.db)
         with self._stats_lock:
             self._stats_cache[key] = (time.monotonic(), out)
         return out
 
-    def _stats(self, run: str, days: int | None) -> dict:
+    def _stats(self, run: str, days: int | None, db: Database) -> dict:
         since = utcnow() - timedelta(days=days) if days else None
-        with self.db.session() as s:
+        with db.session() as s:
             cond = [Turn.run == run] + ([Turn.ts >= since] if since else [])
             n_turns, n_conv = s.execute(select(func.count(Turn.id), func.count(func.distinct(Turn.conv_id)))
                                         .where(*cond)).one()

@@ -15,10 +15,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_
 WORKDIR /app
 
 ARG PRESIDIO=0
-COPY requirements.txt requirements-full.txt ./
+COPY requirements.txt requirements-full.txt requirements-cloud.txt ./
 RUN pip install -r requirements.txt && \
     pip install torch --index-url https://download.pytorch.org/whl/cpu && \
-    pip install -r requirements-full.txt && \
+    pip install -r requirements-full.txt -r requirements-cloud.txt && \
     pip install "sentry-sdk>=2.0" "opentelemetry-sdk>=1.24" "opentelemetry-exporter-otlp-proto-http>=1.24" \
                 "opentelemetry-instrumentation-fastapi>=0.45b0" && \
     if [ "$PRESIDIO" = "1" ]; then pip install "presidio-analyzer>=2.2" && python -m spacy download en_core_web_lg; fi

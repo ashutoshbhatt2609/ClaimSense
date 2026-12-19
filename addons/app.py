@@ -17,7 +17,7 @@ from fastapi import Request
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from claimsense.api.deps import session_from_cookie
+from claimsense.api.deps import services, session_from_cookie
 from claimsense.main import create_app
 
 from . import pilot, sie
@@ -33,7 +33,7 @@ def build():
 
     @app.get("/addons/pilot", include_in_schema=False)
     def pilot_page(request: Request):
-        with request.app.state.services.db.session() as s:
+        with services(request).db.session() as s:
             sess = session_from_cookie(request, s)
             role = sess.user.role if sess else None
         if role != "admin":
