@@ -54,6 +54,27 @@ def cmd_prewarm(_args) -> int:
     return 0
 
 
+def cmd_worker(args) -> int:
+    """Run background jobs (document processing) in this process until stopped. Use with JOB_WORKERS=0 on the web."""
+    import signal
+    import threading
+
+    logging.getLogger().setLevel(logging.INFO)
+    svc = _services()
+    svc.settings.job_mode = "background"
+    svc.startup()                                  # starts JOB_WORKERS threads (the web's setting); add ours:
+    started = svc.jobs.start(args.threads) if svc.settings.job_workers <= 0 else 0
+    print(f"ClaimSense worker running ({svc.jobs.worker_id}, {started or svc.settings.job_workers} thread(s)). Ctrl+C to stop.")
+    done = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: done.set())
+    try:
+        done.wait()
+    except KeyboardInterrupt:
+        pass
+    svc.shutdown()
+    return 0
+
+
 def cmd_retention(_args) -> int:
     svc = _services()
     days = svc.settings.chat_retention_days
@@ -185,6 +206,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("email")
     p.add_argument("--name")
     p.set_defaults(fn=cmd_create_admin)
+    p = sub.add_parser("worker", help="run background jobs (document processing); pair with JOB_WORKERS=0 on the web")
+    p.add_argument("--threads", type=int, default=2)
+    p.set_defaults(fn=cmd_worker)
     sub.add_parser("retention", help="delete chats older than CHAT_RETENTION_DAYS now (also runs every 6 hours)"
                    ).set_defaults(fn=cmd_retention)
     sub.add_parser("prewarm", help="answer the top questions for every grade and city tier now (fills the cache)"

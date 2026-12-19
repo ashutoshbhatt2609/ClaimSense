@@ -74,13 +74,18 @@ async def upload_documents(request: Request, files: list[UploadFile] = File(...)
         try:
             if len(data) > limit:
                 raise ValueError(f"The file is larger than {svc.settings.max_upload_mb:g} MB")
-            doc = svc.kb.ingest(s, f.filename or "upload", data, admin)
+            background = svc.jobs.background
+            doc = svc.kb.ingest(s, f.filename or "upload", data, admin, defer=background)
+            if background:
+                svc.jobs.enqueue(s, "process_document", {"document_id": doc.id, "actor_id": admin.id})
             s.commit()
-            results.append({"filename": f.filename, "ok": doc.status == "ready", "document_id": doc.id,
-                            "status": doc.status, "error": doc.error, "clauses": len(doc.clauses)})
+            results.append({"filename": f.filename, "ok": doc.status in ("ready", "processing"), "document_id": doc.id,
+                            "status": doc.status, "error": doc.error,
+                            "clauses": 0 if doc.status == "processing" else len(doc.clauses)})
         except ValueError as e:
             s.rollback()
             results.append({"filename": f.filename, "ok": False, "error": str(e)})
+    svc.jobs.wake()
     return {"results": results}
 
 
@@ -143,8 +148,17 @@ def reprocess_document(doc_id: int, request: Request, admin: User = Depends(requ
     d = _get_doc(s, doc_id)
     if d.status == "archived":
         raise HTTPException(400, "Restore the document before re-running extraction")
+    svc = services(request)
+    if svc.jobs.background:
+        if d.status == "processing":
+            raise HTTPException(400, "This document is already being read")
+        d.status, d.error = "processing", None
+        svc.jobs.enqueue(s, "process_document", {"document_id": d.id, "actor_id": admin.id, "reprocess": True})
+        s.commit()
+        svc.jobs.wake()
+        return {"ok": True, "status": "processing", "clauses": len(d.clauses)}
     try:
-        services(request).kb.reprocess(s, d, admin)
+        svc.kb.reprocess(s, d, admin)
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
     s.commit()
@@ -321,7 +335,9 @@ def get_settings(request: Request, s: Session = Depends(get_db)):
                     "database": st.database_url.split(":", 1)[0], "llm_annotation": st.llm_annotation,
                     "llm_providers": svc.llm.status() if hasattr(svc.llm, "status") else None,
                     "prewarm": {"enabled": svc.prewarm.enabled, "running": svc.prewarm.running,
-                                "questions": st.prewarm_questions, "last": svc.prewarm.last}},
+                                "questions": st.prewarm_questions, "last": svc.prewarm.last},
+                    "jobs": {"mode": st.job_mode, "workers": st.job_workers if svc.jobs.background else 0,
+                             **svc.jobs.counts()}},
         "costs": {"usd_inr": st.usd_inr, "price_lite": st.price_lite, "price_strong": st.price_strong,
                   "infra_inr_per_month": st.infra_inr_per_month, "queries_per_month": st.queries_per_month,
                   "queries_per_policy_version": st.queries_per_policy_version},

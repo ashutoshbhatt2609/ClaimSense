@@ -287,8 +287,12 @@ async function documents(page) {
     toast(`Uploading ${files.length} file${files.length > 1 ? "s" : ""}…`);
     try {
       const r = await api.post("/api/admin/documents", fd);
-      for (const x of r.results) x.ok ? toast(`${x.filename}: ${x.clauses} clauses extracted`, "ok") : toast(`${x.filename}: ${x.error}`, "bad");
-      const first = r.results.find((x) => x.ok);
+      for (const x of r.results) {
+        if (!x.ok) toast(`${x.filename}: ${x.error}`, "bad");
+        else if (x.status === "processing") toast(`${x.filename}: uploaded, reading it now…`, "ok");
+        else toast(`${x.filename}: ${x.clauses} clauses extracted`, "ok");
+      }
+      const first = r.results.find((x) => x.ok && x.status !== "processing");
       await draw();
       refreshKb();
       if (first) reviewDocument(first.document_id, draw);
@@ -321,6 +325,21 @@ async function documents(page) {
           h("td", { class: "r" }, h("button", { class: "btn sm", onclick: (e) => { e.stopPropagation(); reviewDocument(d.id, draw); } }, "Review")));
       }))))));
     list.append(versionsCard(kb, draw));
+    // files are read by a background worker: refresh until every upload has finished
+    const reading = docs.filter((d) => d.status === "processing");
+    clearTimeout(pollTimer);
+    if (reading.length) pollTimer = setTimeout(() => { if (location.hash === "#documents" && list.isConnected) watch(reading); }, 2000);
+  }
+  let pollTimer;
+  async function watch(before) {
+    await draw();
+    const now = await api.get("/api/admin/documents").catch(() => []);
+    for (const b of before) {
+      const d = now.find((x) => x.id === b.id);
+      if (d && d.status === "ready") toast(`${d.title}: ${d.clauses} clauses extracted. Review them, then publish.`, "ok");
+      if (d && d.status === "failed") toast(`${d.title}: ${d.error}`, "bad");
+    }
+    if (before.some((b) => now.find((x) => x.id === b.id)?.status !== "processing")) { refreshKb(); sideFiles(); }
   }
   await draw();
 }
@@ -373,7 +392,7 @@ async function reviewDocument(id, onChange) {
         h("button", { class: "btn sm", onclick: rename }, svg("edit"), "Rename"),
         d.status !== "archived" ? h("button", { class: "btn sm", onclick: async () => {
           if (await confirmBox("Re-run extraction?", "The file is read again with the current parameters. Any edits you made to its clauses are lost.", "Re-run")) {
-            if (await act("/reprocess", "post", "Extraction re-run")) reload();
+            if (await act("/reprocess", "post", "Reading the file again…")) reload();
           } } }, svg("refresh"), "Re-run") : null,
         d.status === "archived"
           ? h("button", { class: "btn sm", onclick: async () => { if (await act("/restore", "post", "Restored to the draft")) reload(); } }, "Restore")
@@ -769,6 +788,8 @@ async function optimisation(page) {
           : st.runtime.prewarm.running ? "running now"
           : st.runtime.prewarm.last ? `${st.runtime.prewarm.last.version}: ${num(st.runtime.prewarm.last.questions)} questions × ${num(st.runtime.prewarm.last.scopes)} grade/tier scopes, ${num(st.runtime.prewarm.last.stored)} answers stored (${num(st.runtime.prewarm.last.rules)} from rules), ${num(st.runtime.prewarm.last.llm_calls)} model calls, ${inr(st.runtime.prewarm.last.cost_inr, 2)}` + (st.runtime.prewarm.last.stopped ? ` · stopped: ${st.runtime.prewarm.last.stopped}` : "")
           : `on: top ${num(st.runtime.prewarm.questions)} questions after each publish`,
+        "Background jobs": st.runtime.jobs.mode === "inline" ? "off (JOB_MODE=inline: files are read during the upload)"
+          : `${st.runtime.jobs.workers ? `${num(st.runtime.jobs.workers)} worker(s) per instance` : "separate worker service"} · ${num(st.runtime.jobs.queued)} waiting, ${num(st.runtime.jobs.running)} running, ${num(st.runtime.jobs.failed)} failed`,
       }).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
       st.runtime.llm_provider === "mock" ? h("div", { class: "alert warn", style: { marginTop: "12px" } }, "Running on the offline mock model. Set LLM_PROVIDER=gemini and GEMINI_API_KEY for real answers and real token costs.") : null))));
   const card = h("div", { class: "card" }, h("div", { class: "card-h" }, h("h2", {}, "Cost ladder from the last evaluation"),
@@ -924,6 +945,7 @@ const ACTIONS = {
   "auth.password_changed": ["Password changed", ""], "auth.activated": ["Account activated", "ok"],
   "auth.google_failed": ["Google sign-in refused", "bad"], "auth.google_no_account": ["Google sign-in: no account", "warn"],
   "document.upload": ["Document uploaded", "info"], "document.reprocess": ["Extraction re-run", "info"],
+  "document.processed": ["Document read", "info"],
   "document.archive": ["Document archived", ""], "document.restore": ["Document restored", "info"],
   "document.delete": ["Document deleted", "warn"], "document.rename": ["Document renamed", ""],
   "clause.edit": ["Clause edited", "brand"], "kb.publish": ["Published", "ok"], "kb.rollback": ["Version made live", "warn"],

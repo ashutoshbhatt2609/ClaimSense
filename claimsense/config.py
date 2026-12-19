@@ -90,6 +90,12 @@ class Settings:
     # Extra name detection on top of the directory and cue words: "off" or "presidio" (needs presidio-analyzer
     # and a spaCy English model; see requirements-full.txt).
     pii_ner: str = field(default_factory=lambda: _env("PII_NER", "off").lower())
+    # Background jobs (document processing). background = uploads return at once and a worker reads the file;
+    # inline = read it during the upload request. JOB_WORKERS threads per process (0 = run `python -m claimsense worker`).
+    job_mode: str = field(default_factory=lambda: _env("JOB_MODE", "background").lower())
+    job_workers: int = field(default_factory=lambda: int(_f("JOB_WORKERS", 1)))
+    job_max_attempts: int = field(default_factory=lambda: int(_f("JOB_MAX_ATTEMPTS", 3)))
+    job_timeout_seconds: int = field(default_factory=lambda: int(_f("JOB_TIMEOUT_SECONDS", 600)))
     # Delete chats untouched for this many days and anonymise their cost-log rows (0 = keep until deleted).
     chat_retention_days: int = field(default_factory=lambda: int(_f("CHAT_RETENTION_DAYS", 0)))
     # Observability. /metrics needs METRICS_TOKEN as a Bearer token (in production it is off without one).

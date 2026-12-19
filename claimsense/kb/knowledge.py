@@ -158,7 +158,9 @@ class KnowledgeBase:
             row.value, row.updated_at, row.updated_by = value, utcnow(), getattr(actor, "id", None)
 
     # =========================================================== authoring
-    def ingest(self, s: Session, filename: str, data: bytes, actor=None) -> Document:
+    def ingest(self, s: Session, filename: str, data: bytes, actor=None, defer: bool = False) -> Document:
+        """Store an upload. With defer=True the slow part (extraction, tagging) is left to a background job and
+        the document stays "processing"; see claimsense/jobs.py."""
         name = Path(filename.replace("\\", "/")).name.strip()[:200] or "upload"
         ext = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
         if ext not in SUPPORTED:
@@ -178,7 +180,8 @@ class KnowledgeBase:
                        status="processing", uploaded_by=getattr(actor, "id", None))
         s.add(doc)
         s.flush()
-        self._process(s, doc, data)
+        if not defer:
+            self._process(s, doc, data)
         audit.record(s, "document.upload", actor, f"document:{doc.id}",
                      {"filename": name, "status": doc.status, "clauses": len(doc.clauses)})
         return doc
@@ -206,6 +209,33 @@ class KnowledgeBase:
         self._process(s, doc, data)
         audit.record(s, "document.reprocess", actor, f"document:{doc.id}", {"clauses": len(doc.clauses)})
         return doc
+
+    def run_processing_job(self, payload: dict) -> None:
+        """Job handler: extract, split and tag one uploaded document (or re-read it, with reprocess=True)."""
+        from ..models import User
+
+        with self.db.session() as s:
+            doc = s.get(Document, payload["document_id"])
+            if doc is None or doc.status == "archived":
+                return                                   # deleted or archived while queued: nothing to do
+            actor = s.get(User, payload["actor_id"]) if payload.get("actor_id") else None
+            data = self.file_bytes(s, doc)
+            if data is None:
+                doc.status, doc.error = "failed", "The original file is no longer stored, so it cannot be read"
+                return
+            if payload.get("reprocess"):
+                doc.clauses.clear()
+                s.flush()
+            self._process(s, doc, data)
+            audit.record(s, "document.reprocess" if payload.get("reprocess") else "document.processed", actor,
+                         f"document:{doc.id}", {"status": doc.status, "clauses": len(doc.clauses)})
+
+    def processing_failed(self, payload: dict, error: str) -> None:
+        """Called when a processing job has used up its retries: show HR why, instead of "processing" forever."""
+        with self.db.session() as s:
+            doc = s.get(Document, payload["document_id"])
+            if doc is not None and doc.status == "processing":
+                doc.status, doc.error = "failed", f"Processing failed after several attempts ({error[:300]}). Try Re-run extraction."
 
     def _process(self, s: Session, doc: Document, data: bytes) -> None:
         try:
@@ -367,6 +397,7 @@ class KnowledgeBase:
         return {
             "active": _version_info(active) if active else None,
             "pending": active is None or active.version != d.version,
+            "processing": s.scalar(select(func.count(Document.id)).where(Document.status == "processing")) or 0,
             "draft": {"version": d.version, "clauses": len(d.clauses), "documents": len(d.document_ids),
                       "warnings": d.warnings, "notes": d.notes},
             "versions": [_version_info(v) for v in versions],

@@ -11,19 +11,20 @@
         "cache": false,
         "routing": false,
         "retrieval": false,
-        "trimming": false
+        "trimming": false,
+        "rules": false
       },
       "accuracy": 0.9056603773584906,
       "turns": 106,
       "conversations": 88,
-      "cost_per_conversation": 0.056420531305821454,
-      "variable_cost_per_conversation": 0.03835208478545531,
+      "cost_per_conversation": 0.05640287341843735,
+      "variable_cost_per_conversation": 0.038334430982727256,
       "llm_cost_per_conversation": 0.0378516,
       "cache_hit_rate": 0.0,
       "strong_model_share": 0.9056603773584906,
       "llm_calls": 96,
       "prompt_tokens_per_call": 901.7916666666666,
-      "avg_latency_ms": 82.16816603762365,
+      "avg_latency_ms": 4.585941508851664,
       "failures": [
         {
           "conv": "cab-clarify",
@@ -66,19 +67,20 @@
         "cache": true,
         "routing": false,
         "retrieval": false,
-        "trimming": false
+        "trimming": false,
+        "rules": false
       },
       "accuracy": 0.9056603773584906,
       "turns": 106,
       "conversations": 88,
-      "cost_per_conversation": 0.035269492378547304,
-      "variable_cost_per_conversation": 0.017201045858181156,
+      "cost_per_conversation": 0.03525811974935302,
+      "variable_cost_per_conversation": 0.017189677313642907,
       "llm_cost_per_conversation": 0.0169473,
       "cache_hit_rate": 0.5,
       "strong_model_share": 0.4056603773584906,
       "llm_calls": 43,
       "prompt_tokens_per_call": 899.2093023255813,
-      "avg_latency_ms": 45.85308113156265,
+      "avg_latency_ms": 5.455050940344216,
       "failures": [
         {
           "conv": "cab-clarify",
@@ -111,8 +113,8 @@
           "answer": "When the company transfers an employee to another city, grades L1 to L3 receive a relocation allowance of \u20b950,000 and grades L4 to L5 receive \u20b91,00,000. The com"
         }
       ],
-      "index_variable": 44.8503541708494,
-      "index_total": 62.511804767262454,
+      "index_variable": 44.84135246819821,
+      "index_total": 62.51121195153084,
       "quality_held": true
     },
     {
@@ -121,19 +123,20 @@
         "cache": true,
         "routing": true,
         "retrieval": false,
-        "trimming": false
+        "trimming": false,
+        "rules": false
       },
       "accuracy": 0.9056603773584906,
       "turns": 106,
       "conversations": 88,
-      "cost_per_conversation": 0.03259771959490935,
-      "variable_cost_per_conversation": 0.014529273074543207,
+      "cost_per_conversation": 0.03258942178843624,
+      "variable_cost_per_conversation": 0.014520979352726126,
       "llm_cost_per_conversation": 0.0142791,
       "cache_hit_rate": 0.5,
       "strong_model_share": 0.32075471698113206,
       "llm_calls": 43,
       "prompt_tokens_per_call": 899.2093023255813,
-      "avg_latency_ms": 31.313759434028125,
+      "avg_latency_ms": 3.553675470614525,
       "failures": [
         {
           "conv": "cab-clarify",
@@ -166,8 +169,8 @@
           "answer": "When the company transfers an employee to another city, grades L1 to L3 receive a relocation allowance of \u20b950,000 and grades L4 to L5 receive \u20b91,00,000. The com"
         }
       ],
-      "index_variable": 37.883919885505954,
-      "index_total": 57.7763428320391,
+      "index_variable": 37.8797310419685,
+      "index_total": 57.779719034284504,
       "quality_held": true
     },
     {
@@ -176,22 +179,23 @@
         "cache": true,
         "routing": true,
         "retrieval": true,
-        "trimming": false
+        "trimming": false,
+        "rules": false
       },
       "accuracy": 1.0,
       "turns": 106,
       "conversations": 88,
-      "cost_per_conversation": 0.022070195348548836,
-      "variable_cost_per_conversation": 0.004001748828182689,
+      "cost_per_conversation": 0.022054944320259815,
+      "variable_cost_per_conversation": 0.003986501884549708,
       "llm_cost_per_conversation": 0.0037444999999999996,
       "cache_hit_rate": 0.5,
       "strong_model_share": 0.04716981132075472,
       "llm_calls": 43,
       "prompt_tokens_per_call": 445.4651162790698,
-      "avg_latency_ms": 45.41401226413414,
+      "avg_latency_ms": 3.7393226361842298,
       "failures": [],
-      "index_variable": 10.434240669232972,
-      "index_total": 39.117312151705384,
+      "index_variable": 10.399272357390535,
+      "index_total": 39.10251904480162,
       "quality_held": true
     },
     {
@@ -200,22 +204,48 @@
         "cache": true,
         "routing": true,
         "retrieval": true,
-        "trimming": true
+        "trimming": true,
+        "rules": false
       },
       "accuracy": 1.0,
       "turns": 106,
       "conversations": 88,
-      "cost_per_conversation": 0.020710561892184152,
-      "variable_cost_per_conversation": 0.002642115371818009,
+      "cost_per_conversation": 0.02070285793116455,
+      "variable_cost_per_conversation": 0.0026344154954544394,
       "llm_cost_per_conversation": 0.002392,
       "cache_hit_rate": 0.5,
       "strong_model_share": 0.04716981132075472,
       "llm_calls": 43,
       "prompt_tokens_per_call": 191.53488372093022,
-      "avg_latency_ms": 33.50610660366002,
+      "avg_latency_ms": 5.21833678863433,
       "failures": [],
-      "index_variable": 6.889104951134255,
-      "index_total": 36.707491781537406,
+      "index_variable": 6.872191468399402,
+      "index_total": 36.70532488225513,
+      "quality_held": true
+    },
+    {
+      "rung": "+ Rules",
+      "levers": {
+        "cache": true,
+        "routing": true,
+        "retrieval": true,
+        "trimming": true,
+        "rules": true
+      },
+      "accuracy": 1.0,
+      "turns": 106,
+      "conversations": 88,
+      "cost_per_conversation": 0.019934886340252214,
+      "variable_cost_per_conversation": 0.0018664439045421061,
+      "llm_cost_per_conversation": 0.0016243000000000002,
+      "cache_hit_rate": 0.5,
+      "strong_model_share": 0.018867924528301886,
+      "llm_calls": 36,
+      "prompt_tokens_per_call": 187.30555555555554,
+      "avg_latency_ms": 4.221994340867859,
+      "failures": [],
+      "index_variable": 4.868844682690319,
+      "index_total": 35.343742494040676,
       "quality_held": true
     }
   ]

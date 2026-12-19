@@ -72,6 +72,10 @@ Set both Google values or neither. Only people HR has added (invited or imported
 | `SENTRY_DSN` / `SENTRY_TRACES_SAMPLE_RATE` | empty / `0` | Report unhandled errors to Sentry (needs `pip install sentry-sdk`). Request bodies, cookies, headers, query strings and user details are never sent |
 | `PII_NER` | `off` | `presidio` adds Microsoft Presidio name detection on top of the built-in masking (directory names, cue words, addresses, IDs). Needs `pip install presidio-analyzer` and `python -m spacy download en_core_web_lg` (about 600 MB, so not in the free Docker image). If missing, the app logs a warning and keeps the built-in masking |
 | `PREWARM_QUESTIONS` | `20` | After each publish or rollback, answer this many top questions (most asked in the last 30 days, then the starter questions) for every grade × city tier in the background, so the first employee in each group gets a cached answer. `0` = off. Works across workers only with `CACHE_BACKEND=redis`. Also `python -m claimsense prewarm` |
+| `JOB_MODE` | `background` | `background`: an upload returns at once and a worker reads the file (the HR page refreshes itself). `inline`: the file is read during the upload request |
+| `JOB_WORKERS` | `1` | Worker threads per web process. `0` = none in the web; run `python -m claimsense worker` as a separate service instead (for heavy upload use) |
+| `JOB_MAX_ATTEMPTS` | `3` | Tries per job before the document is marked failed with the reason |
+| `JOB_TIMEOUT_SECONDS` | `600` | A job still "running" after this long (its worker crashed) is queued again |
 | `PREWARM_MAX_CALLS` | `500` | Hard cap on model calls per warm-up (each is billed like an employee question; rules answers and cache hits are free) |
 | `LLM_ANNOTATION` | `1` | Let the model help tag uploaded documents (counted as ingestion cost) |
 | `EMBEDDER` / `RERANKER` | `auto` | `hash` / `lexical` are the free local fallbacks. `bge` / `cross` need `requirements-full.txt` |

@@ -13,6 +13,7 @@ from . import audit
 from .assistant.llm import get_llm
 from .assistant.prewarm import Prewarmer
 from .observability import Metrics, service_gauges
+from .jobs import JobQueue
 from .pii import Redactor
 from .privacy import apply_retention
 from .assistant.pipeline import Assistant
@@ -56,6 +57,8 @@ class Services:
         self.assistant = Assistant(s, self.kb, self.ledger, self.llm, self.kv)
         self.prewarm = Prewarmer(s, self.assistant, self.db)
         self.redactor = Redactor(self._directory_names, s.pii_ner)
+        self.jobs = JobQueue(s, self.db)
+        self.jobs.register("process_document", _with_failure(self.kb.run_processing_job, self.kb.processing_failed))
         self.metrics = Metrics()
         self._stopping = threading.Event()
         self.metrics.collectors.append(service_gauges(self))
@@ -89,6 +92,7 @@ class Services:
         self.kb.refresh(force=True)
         self.housekeeping()
         threading.Thread(target=self._housekeeping_loop, name="housekeeping", daemon=True).start()
+        self.jobs.start()
 
     HOUSEKEEPING_HOURS = 6
 
@@ -150,5 +154,14 @@ class Services:
 
     def shutdown(self) -> None:
         self.prewarm.stop()
+        self.jobs.stop()
         self._stopping.set()
         self.db.dispose()
+
+
+def _with_failure(fn, on_final_failure):
+    """Wrap a job handler so the queue can tell it when the last retry has failed."""
+    def run(payload):
+        return fn(payload)
+    run.on_final_failure = on_final_failure
+    return run

@@ -222,6 +222,7 @@ In the service's **Shell** tab on Render, run `python -m claimsense check --live
 - Instances are stateless: conversation memory and sessions are in Postgres, and the cache and rate limits are in Key Value. Add instances in Render → Settings → Scaling, or turn on autoscaling.
 - Each new instance can open up to 40 database connections (2 workers × (10 + 10)). Above about 100 in total, move to a bigger database plan or put PgBouncer in front.
 - A publish reaches every instance within `KB_REFRESH_SECONDS` (5 s).
+- Uploaded files are read by background workers, one thread in each web process by default, sharing a queue in Postgres. If HR uploads a lot at once, set `JOB_WORKERS=0` on the web service and add a Render **Background Worker** with the same image, environment and start command `python -m claimsense worker`.
 
 **Backups and recovery.**
 - Paid Render Postgres keeps daily backups with point-in-time recovery.
