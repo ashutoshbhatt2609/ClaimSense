@@ -11,16 +11,18 @@ On Render, the Blueprint (`addons/deploy/render-free.yaml`) sets everything mark
 | `ADMIN_EMAIL` | The first HR admin's email | **you** | Your own work email |
 | `ADMIN_PASSWORD` | 10+ characters, with letters and numbers | **you** (leave empty if you use Google sign-in) | Choose one. You must change it at first sign-in |
 | `ADMIN_NAME` | e.g. `Priya Sharma` | **you** | Shown in the admin portal and audit log |
+| `ANTHROPIC_API_KEY` | Your Claude key, with `LLM_PROVIDER=claude` | **you** | [Claude Console](https://platform.claude.com) → API keys. On your own computer `ant auth login` works instead of a key |
 | `GEMINI_API_KEY` | Your Gemini key | **you** | [Google AI Studio](https://aistudio.google.com/apikey) → Create API key |
 | `DATABASE_URL` | Postgres connection string | auto (from `claimsense-db`) | Elsewhere: any Postgres 14+. `postgres://` URLs work as-is |
 | `PUBLIC_URL` | `https://<your-app>.onrender.com` | auto (falls back to Render's own address) | Set it yourself only with a custom domain |
 | `APP_ENV` | `production` | auto | — |
 | `COOKIE_SECURE` | `1` | auto | — |
-| `LLM_PROVIDER` | `gemini` (`mock` = offline, free, no key; `vertex` and `selfhosted`: section 5) | auto | — |
+| `LLM_PROVIDER` | `gemini`, or `claude` (`mock` = offline, free, no key; `vertex` and `selfhosted`: section 5) | auto | — |
 
 Production refuses to start if any of these is wrong:
 - `COOKIE_SECURE` is off.
 - `PUBLIC_URL` is not `https://`.
+- `LLM_PROVIDER=claude` but no `ANTHROPIC_API_KEY`.
 - `LLM_PROVIDER=gemini` but no `GEMINI_API_KEY`.
 - Only one of the two Google values is set.
 
@@ -60,6 +62,8 @@ Set both Google values or neither. Only people HR has added (invited or imported
 | `INVITE_HOURS` | `72` | Lifetime of an activation link |
 | `MAX_UPLOAD_MB` | `15` | Largest policy file HR can upload |
 | `KB_REFRESH_SECONDS` | `5` | How fast every worker picks up a publish or rollback |
+| `CLAUDE_MODEL_LITE` / `CLAUDE_MODEL_STRONG` | `claude-haiku-5-5` / `claude-opus-5-6` | Used with `LLM_PROVIDER=claude`. The first reads receipts and answers simple questions. The second reads policy PDFs, checks claims for HR and answers hard questions. Order: Claude, then Gemini when `GEMINI_API_KEY` (or `VERTEX_PROJECT`) is set, then `LLM_FALLBACK_URL`, then the fixed rules. Opus 5.6 needs 30-day data retention at Anthropic |
+| `PRICE_CLAUDE_LITE_IN/_OUT`, `PRICE_CLAUDE_STRONG_IN/_OUT` | `0.10` / `0.50`, `4` / `20` | Claude prices in USD per 1M tokens |
 | `MODEL_LITE` / `MODEL_STRONG` | `gemini-2.5-flash-lite` / `gemini-2.5-flash` | Cheap model for most questions, and the stronger model it escalates to. Check the current model names in Google AI Studio |
 | `LLM_FALLBACK_URL` | empty | Backup model provider for the LLM gateway: any OpenAI-compatible API, e.g. `https://api.openai.com/v1`, `https://api.groq.com/openai/v1`, or a self-hosted vLLM/Ollama `http://host:11434/v1`. Empty = no backup (answers quote the clause if Gemini fails). The backup receives the same masked prompt, so sign a data processing agreement with it |
 | `LLM_FALLBACK_KEY` | empty | The backup provider's API key (leave empty for Ollama on a private network). Secret: set it yourself, never commit it |
@@ -68,7 +72,8 @@ Set both Google values or neither. Only people HR has added (invited or imported
 | `PRICE_FALLBACK_LITE_IN/_OUT`, `PRICE_FALLBACK_STRONG_IN/_OUT` | `0.15` / `0.60` | Backup prices in USD per 1M tokens, so answers it writes are costed exactly |
 | `CLAIM_DEADLINE_DAYS` | `30` | Claims older than this need a reason, which HR sees with the claim |
 | `DECLARATION_MAX_INR` / `DECLARATIONS_PER_QUARTER` | `1000` / `2` | Lost-receipt claims: the most each may be, and how many an employee may send per calendar quarter |
-| `RECEIPT_READING` | `0` | `1` lets employees fill the claim form from a receipt photo or PDF. The file is sent to Gemini unmasked, so check your data agreement first. Needs `LLM_PROVIDER=gemini` (with `GEMINI_API_KEY`) or `vertex` |
+| `RECEIPT_READING` | `0`, or `1` with `LLM_PROVIDER=claude` | Lets employees fill the claim form from a receipt photo or PDF. The file is sent to Claude or Gemini unmasked, so check your data agreement first. Needs `LLM_PROVIDER=claude`, `gemini` (with `GEMINI_API_KEY`) or `vertex` |
+| `BILL_CHECK` | `0`, or `1` with `LLM_PROVIDER=claude` | After an employee submits a claim, the strong model compares the receipt with the form and the policy, and HR sees a suggestion (approve, look closer or reject). HR still decides every claim. The receipt is sent unmasked. The employee's name, email and team are not sent |
 | `LLM_HEDGE_MS` | `0` | If set (e.g. `2500`), a request the primary hasn't answered within this many ms is also sent to the backup and the first good reply wins. Costs a little more; cuts slow answers |
 | `CHAT_RETENTION_DAYS` | `0` (free Render image and production Blueprint: `90`) | Delete chats with no activity for this many days (e.g. `90`) and anonymise their cost-log rows; checked at start and every 6 hours. `0` = keep until the employee or HR deletes them. Employees can always download or delete their own data from the account menu |
 | `METRICS_TOKEN` | empty | Turns on `/metrics` (Prometheus format) for scrapers that send `Authorization: Bearer <token>`. At least 24 random characters; set it yourself. Empty = `/metrics` is off in production (open in development) |

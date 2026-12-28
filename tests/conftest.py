@@ -20,6 +20,7 @@ def make_settings(tmp_path: Path) -> Settings:
     s.app_env, s.data_dir, s.seed_dir = "development", tmp_path / "data", pol
     s.database_url = f"sqlite:///{(tmp_path / 'data' / 'test.db').as_posix()}"
     s.llm_provider, s.cache_backend, s.vector_backend = "mock", "memory", "memory"
+    s.receipt_reading = s.bill_check = False
     s.embedder, s.reranker = "hash", "lexical"
     s.admin_email, s.admin_password = ADMIN
     s.demo_password = EMPLOYEE_PASSWORD

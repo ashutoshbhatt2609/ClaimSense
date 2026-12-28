@@ -11,6 +11,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from . import analytics, audit
+from .assistant import bill_check
 from .assistant.llm import get_llm
 from .assistant.prewarm import Prewarmer
 from .assistant.rollout import Rollout, get_candidate
@@ -79,6 +80,8 @@ class Services:
         self.redactor = Redactor(self._directory_names, s.pii_ner)
         self.jobs = JobQueue(s, self.db)
         self.jobs.register("process_document", _with_failure(self.kb.run_processing_job, self.kb.processing_failed))
+        self.jobs.register(bill_check.KIND, _with_failure(lambda payload: bill_check.run(self, payload),
+                                                          lambda payload, error: bill_check.failed(self, payload, error)))
         self.jobs.register(analytics.KIND, lambda _payload: analytics.export(
             self.db, self.blobs.objects, s.tenant, read=self.replica))
         self.metrics = shared.metrics if shared else Metrics()

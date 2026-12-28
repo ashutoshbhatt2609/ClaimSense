@@ -2,7 +2,7 @@
 
 Nothing else in ClaimSense talks to a provider directly. The gateway:
 
-* tries providers in order (primary first, e.g. Gemini; then a backup such as OpenAI, Groq, Together, OpenRouter,
+* tries providers in order (primary first, e.g. Claude or Gemini; then a backup such as OpenAI, Groq, Together, OpenRouter,
   or a self-hosted vLLM / Ollama server through the OpenAI-compatible API);
 * keeps a circuit breaker per provider, so a failing one is skipped at once instead of after a timeout;
 * can "hedge": if the primary has not answered after LLM_HEDGE_MS, the same request goes to the backup and the
@@ -23,7 +23,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 
 from ..rag.text import est_tokens
-from .llm import CircuitBreaker, LLMResult, LLMUnavailable, post
+from .llm import CircuitBreaker, LLMResult, LLMUnavailable, Reply, post
 from .quota import Quota, QuotaExceeded
 
 log = logging.getLogger("claimsense.gateway")
@@ -117,8 +117,8 @@ class LLMGateway:
     def _tier(self, model: str) -> str:
         return "strong" if model == self.strong_model else "lite"
 
-    def _ready(self) -> list[Provider]:
-        return [p for p in self.providers if p.breaker.allow()]
+    def _ready(self, method: str) -> list[Provider]:
+        return [p for p in self.providers if hasattr(p.client, method) and p.breaker.allow()]
 
     def _run(self, p: Provider, tier: str, fn):
         """Call one provider, keep its breaker and counters up to date, and price the calls with its own rates."""
@@ -136,9 +136,16 @@ class LLMGateway:
         p.served += 1
         return res
 
-    def _first_success(self, tier: str, fn):
-        """Primary first; on failure the next provider. With hedging on, a slow primary also triggers the next one."""
-        ready = self._ready()
+    def _first_success(self, tier: str, fn, method: str, paid: list):
+        """Primary first; on failure the next provider. With hedging on, a slow primary also triggers the next one.
+        `paid` collects replies that were billed but could not be used (they have `tokens`)."""
+        def note(p: Provider, e: Exception) -> None:
+            errors.append(f"{p.name}: {type(e).__name__}")
+            if any(getattr(e, "tokens", ())):
+                paid.append({"model": p.models[tier], "in": e.tokens[0], "out": e.tokens[1], "price": p.prices[tier],
+                             "provider": p.name})
+
+        ready = self._ready(method)
         if not ready:
             raise LLMUnavailable("every model provider is paused after repeated failures")
         errors, quota = [], 0
@@ -147,7 +154,7 @@ class LLMGateway:
                 try:
                     return p, self._run(p, tier, fn)
                 except Exception as e:  # noqa: BLE001
-                    errors.append(f"{p.name}: {type(e).__name__}")
+                    note(p, e)
                     quota += isinstance(e, QuotaExceeded)
             raise (QuotaExceeded if quota else LLMUnavailable)("all providers failed (" + "; ".join(errors) + ")")
 
@@ -170,7 +177,7 @@ class LLMGateway:
                 try:
                     return p, f.result()
                 except Exception as e:  # noqa: BLE001
-                    errors.append(f"{p.name}: {type(e).__name__}")
+                    note(p, e)
                     quota += isinstance(e, QuotaExceeded)
                     if queue:
                         launch()
@@ -178,18 +185,31 @@ class LLMGateway:
 
     # ------------------------------------------------------------------ interface used by the app
     def generate(self, system: str, user: str, model: str, **gen) -> LLMResult:
-        tier = self._tier(model)
-        p, res = self._first_success(tier, lambda client, m: client.generate(system, user, m, **gen))
+        tier, paid = self._tier(model), []
+        p, res = self._first_success(tier, lambda client, m: client.generate(system, user, m, **gen), "generate", paid)
         for c in res.calls:
             c["price"] = p.prices[tier]
             c["provider"] = p.name
+        res.calls = paid + res.calls
         res.provider = p.name
         return res
 
     def complete(self, system: str, user: str, model: str, max_tokens: int = 1024) -> tuple[str, int, int]:
-        tier = self._tier(model)
-        _, out = self._first_success(tier, lambda client, m: client.complete(system, user, m, max_tokens=max_tokens))
-        return out
+        r = self.ask("complete", system, user, model, max_tokens=max_tokens)
+        return r.text, r.calls[-1]["in"], r.calls[-1]["out"]
+
+    def ask(self, method: str, system: str, user: str, model: str, *args, **kw) -> Reply:
+        """`complete`, `read_file` or `read_policy` from the first provider that offers it and answers, with that
+        provider's own model name and price. If none does, the error's `calls` lists what was paid for anyway."""
+        tier, paid = self._tier(model), []
+        try:
+            p, (text, tokens_in, tokens_out) = self._first_success(
+                tier, lambda client, m: getattr(client, method)(system, user, m, *args, **kw), method, paid)
+        except LLMUnavailable as e:
+            e.calls = paid
+            raise
+        return Reply(text, p.models[tier], p.name, [*paid, {
+            "model": p.models[tier], "in": tokens_in, "out": tokens_out, "price": p.prices[tier], "provider": p.name}])
 
     @property
     def quota(self) -> Quota | None:

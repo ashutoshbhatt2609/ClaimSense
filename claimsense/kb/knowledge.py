@@ -23,17 +23,19 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from .. import audit
-from ..costs import llm_cost
+from ..assistant.llm import can
+from ..costs import calls_cost
 from ..db import Database, utcnow
 from ..models import ClauseRow, ConfigEntry, Document, KBVersion
 from ..rag.retrieval import PolicyIndex
 from ..rag.store import get_store
 from ..storage import BlobStore
+from . import claude_pdf
 from .annotate import annotate, extract_limits, limit_conflicts, llm_annotate
 from .clause import Clause
-from .extract import SUPPORTED, ExtractionError, extract
+from .extract import SUPPORTED, ExtractionError, NoTextError, extract, pdf_pages
 from .params import Params, derive, merge
-from .segment import segment
+from .segment import ParsedDoc, segment
 
 log = logging.getLogger("claimsense.kb")
 
@@ -90,6 +92,17 @@ class Snapshot:
     @property
     def by_id(self) -> dict[str, Clause]:
         return self.index.by_id
+
+
+@dataclass
+class Reading:
+    """One file, read and split into sections, before anything is written to the database."""
+    kind: str = ""
+    parsed: ParsedDoc | None = None
+    error: str | None = None
+    labels: list[dict] | None = None         # from Claude, one per section
+    warnings: list[str] = field(default_factory=list)
+    calls: list[dict] = field(default_factory=list)        # model calls that were paid for
 
 
 class KnowledgeBase:
@@ -184,6 +197,7 @@ class KnowledgeBase:
         dup = s.scalars(select(Document).where(Document.sha256 == sha, Document.status != "archived")).first()
         if dup:
             raise ValueError(f"This file is already uploaded as “{dup.title}”")
+        reading = None if defer else self._read(name, data)
         self.blobs.put(s, sha, data)
         doc = Document(filename=name, stored_path=f"db:{sha}", sha256=sha, file_type=ext.lstrip("."),
                        size_bytes=len(data), title=Path(name).stem[:200], code="DOC", policy=_slug(Path(name).stem),
@@ -191,7 +205,7 @@ class KnowledgeBase:
         s.add(doc)
         s.flush()
         if not defer:
-            self._process(s, doc, data)
+            self._process(s, doc, reading)
         audit.record(s, "document.upload", actor, f"document:{doc.id}",
                      {"filename": name, "status": doc.status, "clauses": len(doc.clauses)})
         return doc
@@ -213,9 +227,10 @@ class KnowledgeBase:
         data = self.file_bytes(s, doc)
         if data is None:
             raise ValueError("The original file is no longer stored, so it cannot be read again")
+        reading = self._read(doc.filename, data)
         doc.clauses.clear()
         s.flush()
-        self._process(s, doc, data)
+        self._process(s, doc, reading)
         audit.record(s, "document.reprocess", actor, f"document:{doc.id}", {"clauses": len(doc.clauses)})
         return doc
 
@@ -227,15 +242,20 @@ class KnowledgeBase:
             doc = s.get(Document, payload["document_id"])
             if doc is None or doc.status == "archived":
                 return                                   # deleted or archived while queued: nothing to do
-            actor = s.get(User, payload["actor_id"]) if payload.get("actor_id") else None
-            data = self.file_bytes(s, doc)
+            name, data = doc.filename, self.file_bytes(s, doc)
             if data is None:
                 doc.status, doc.error = "failed", "The original file is no longer stored, so it cannot be read"
                 return
+        reading = self._read(name, data)                 # can take minutes: no transaction is open meanwhile
+        with self.db.session() as s:
+            doc = s.get(Document, payload["document_id"])
+            if doc is None or doc.status == "archived":
+                return
+            actor = s.get(User, payload["actor_id"]) if payload.get("actor_id") else None
             if payload.get("reprocess"):
                 doc.clauses.clear()
                 s.flush()
-            self._process(s, doc, data)
+            self._process(s, doc, reading)
             audit.record(s, "document.reprocess" if payload.get("reprocess") else "document.processed", actor,
                          f"document:{doc.id}", {"status": doc.status, "clauses": len(doc.clauses)})
 
@@ -246,15 +266,48 @@ class KnowledgeBase:
             if doc is not None and doc.status == "processing":
                 doc.status, doc.error = "failed", f"Processing failed after several attempts ({error[:300]}). Try Re-run extraction."
 
-    def _process(self, s: Session, doc: Document, data: bytes) -> None:
+    def _read(self, filename: str, data: bytes) -> Reading:
+        """Extract and split a file. A PDF that does not state its clauses itself is read by Claude, when it is set up;
+        if that fails, the rules below read it as before. Writes nothing."""
+        title = Path(filename).stem.replace("_", " ").replace("-", " ").title()
+        out = Reading()
         try:
-            kind, blocks = extract(doc.filename, data)
+            out.kind, blocks = extract(filename, data)
+            out.parsed = segment(blocks, title)
+        except NoTextError as e:
+            out.error = str(e)
         except ExtractionError as e:
-            doc.status, doc.error = "failed", str(e)
-            return
-        parsed = segment(blocks, Path(doc.filename).stem.replace("_", " ").replace("-", " ").title())
-        if not parsed.sections:
-            doc.status, doc.error = "failed", "No policy sections could be found in the file."
+            return Reading(error=str(e))
+        is_pdf = data.startswith(b"%PDF") and filename.lower().endswith(".pdf")
+        if not is_pdf or (out.parsed and out.parsed.structured) or not can(self.llm, "read_policy"):
+            return out
+        out.kind = "pdf"
+        pages = pdf_pages(data)
+        if len(pages) > claude_pdf.MAX_PAGES:
+            why = f"it has more than {claude_pdf.MAX_PAGES} pages. Split it into separate policies"
+        elif self.budget is not None and not self.budget.allows_model():
+            why = "this month's AI budget is used up"
+        else:
+            try:
+                got = claude_pdf.read(self.llm, self.s.model_strong, data, pages, title, self.current().params,
+                                      0.8 * self.s.job_timeout_seconds)
+                return Reading("pdf", got.parsed, None, got.labels, got.warnings, got.calls)
+            except Exception as e:  # noqa: BLE001  (any failure: the rules still work)
+                log.warning("Claude could not read a policy PDF (%s: %s)", type(e).__name__, e)
+                out.calls = list(getattr(e, "calls", []))
+                why = "it did not answer. Use Re-run to try again"
+        if out.parsed is None:
+            out.error = f"This PDF is a scan, and Claude could not read it: {why}."
+        else:
+            out.warnings.append(f"Claude did not read this file, so the usual rules split it: {why}")
+        return out
+
+    def _process(self, s: Session, doc: Document, reading: Reading) -> None:
+        # Added to what earlier runs of this document cost, so that a re-run cannot hide money from the monthly budget.
+        doc.extraction_cost_inr = (doc.extraction_cost_inr or 0.0) + calls_cost(self.s, reading.calls)
+        parsed, kind = reading.parsed, reading.kind
+        if reading.error or not parsed.sections:
+            doc.status, doc.error = "failed", reading.error or "No policy sections could be found in the file."
             return
         doc.file_type = kind
         doc.title = parsed.title[:200]
@@ -271,12 +324,20 @@ class KnowledgeBase:
         params = merge(extracted, self.get_config(s, "param_overrides"))
 
         labels = [annotate(sec, params) for sec in parsed.sections]
-        method, cost = ("structured" if parsed.structured else "rules"), 0.0
-        if not parsed.structured and self.s.llm_annotation and self.s.llm_provider != "mock" \
+        method = "structured" if parsed.structured else "rules"
+        if reading.labels:
+            method = "claude"
+            for lab, row in zip(labels, reading.labels):
+                lab["category"] = row["category"] or lab["category"]
+                lab["grades"] = params.expand_grade_spec(",".join(row["grades"]))
+                lab["tiers"] = params.tiers_in(", ".join(row["tiers"])) or None
+                lab["supersedes"] = sorted(set(lab["supersedes"]) | set(row["supersedes"]))
+                lab["effective_from"] = row["effective_from"] or lab["effective_from"]
+                lab["flags"] = lab["flags"] + row["flags"]
+        elif not parsed.structured and self.s.llm_annotation and self.s.llm_provider != "mock" \
                 and (self.budget is None or self.budget.allows_model()):
-            llm_labels, usage = llm_annotate(parsed.sections, params, self.llm, self.s.model_lite)
-            if usage:
-                cost = llm_cost(self.s, usage["model"], usage["in"], usage["out"])
+            llm_labels, calls = llm_annotate(parsed.sections, params, self.llm, self.s.model_lite)
+            doc.extraction_cost_inr += calls_cost(self.s, calls)
             for row in llm_labels or []:
                 if 0 <= row["i"] < len(labels) and not parsed.sections[row["i"]].explicit:
                     lab = labels[row["i"]]
@@ -287,7 +348,7 @@ class KnowledgeBase:
                 method = "llm"
 
         used: set[str] = set()
-        warnings: list[str] = []
+        warnings: list[str] = list(reading.warnings)
         for i, (sec, lab) in enumerate(zip(parsed.sections, labels), 1):
             if sec.key and not sec.numbered:
                 key = sec.key
@@ -306,8 +367,8 @@ class KnowledgeBase:
                                          effective_from=lab["effective_from"], position=i, flags=lab["flags"],
                                          included=not lab["flags"]))
         if not parsed.structured:
-            warnings.append(f"Applicability was inferred ({method}); check the grades, tiers and categories below")
-        doc.warnings, doc.method, doc.extraction_cost_inr = warnings, method, cost
+            warnings.append(f"Applicability was inferred ({method.capitalize() if method == 'claude' else method}); check the grades, tiers and categories below")
+        doc.warnings, doc.method = warnings, method
         doc.text_chars = sum(len(x.body) for x in parsed.sections)
         doc.status, doc.error, doc.updated_at = "ready", None, utcnow()
 

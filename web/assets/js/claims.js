@@ -34,7 +34,7 @@ function waitingLabel(submittedAt) {
   return `Waiting ${days} ${days === 1 ? "day" : "days"}`;
 }
 
-const REASONS = { over: ["Over the limit", "bad"], late: ["Late", "warn"], duplicate: ["Possible duplicate", "warn"], waiting: ["Waiting longest", "info"] };
+const REASONS = { over: ["Over the limit", "bad"], late: ["Late", "warn"], duplicate: ["Possible duplicate", "warn"], ai: ["AI check says look closer", "warn"], waiting: ["Waiting longest", "info"] };
 const STATE_TEXT = { done: "Done", current: "Waiting", rejected: "Rejected" };
 
 // Where a claim is: submitted, then HR's decision.
@@ -43,6 +43,24 @@ function tracker(b) {
     h("li", {class:s.state, "aria-current": s.state === "current" ? "step" : null},
       h("b", {}, s.label), h("span", {}, STATE_TEXT[s.state] + (s.who ? ` · ${s.who}` : "")),
       s.at && s.state !== "current" ? h("span", {}, dateTime(s.at)) : null)));
+}
+
+// The AI check: a suggestion for HR, with the facts it rests on. HR still decides.
+const VERDICTS = { approve: ["Approve", "ok"], look: ["Look closer", "warn"], reject: ["Reject", "bad"] };
+function aiCheck(b, money) {
+  const c = b.ai_check;
+  if (!c || (c.state === "waiting" && b.status !== "pending")) return null;
+  if (c.state !== "done") return h("p", {class:"small muted"}, c.state === "waiting" ? "AI check: comparing the receipt with the claim…"
+    : `AI check not available. ${c.why} Please check the receipt yourself.`);
+  const match = {yes:"Matches", no:"Different", unclear:"Not clear"};
+  const [label, kind] = VERDICTS[c.verdict];
+  return h("div", {class:"card-sub stack claim-check"},
+    h("div", {class:"row wrap"}, h("b", {}, "AI check"), h("span", {class:`badge ${kind}`}, label)),
+    h("p", {}, c.reason),
+    h("dl", {}, [["Claimed", money(Math.round(c.claimed * 100))], ["On the receipt", c.receipt === null ? "Not readable" : money(Math.round(c.receipt * 100))],
+      ["Date", match[c.date]], ["Vendor", b.vendor ? match[c.vendor] : "Not entered"]].map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd", {}, v)))),
+    c.clause ? h("details", {class:"small"}, h("summary", {}, `Policy clause used: ${c.clause.title} (${c.clause.id})`), h("p", {}, c.clause.text)) : null,
+    h("p", {class:"small muted"}, `Suggested by ${c.by}. It can be wrong: you decide.`));
 }
 
 function nextStep(b) {
@@ -59,7 +77,7 @@ export async function mountClaims(target, user) {
 <section id="attention" class="stack" data-tab="attention" hidden></section>
 <form id="submit-bill" class="card stack" data-tab="new"><h2>Submit a claim</h2>
 <div class="field"><label for="c-receipt">Receipt (PDF, JPEG or PNG, up to 5 MiB)</label><input id="c-receipt" name="receipt" type="file" accept=".pdf,.png,.jpg,.jpeg" required>
-<div id="read-box" hidden><button type="button" class="btn sm" id="read">Fill in from receipt</button><p class="hint">This sends the file to Google Gemini to read it. Check every value before you submit.</p></div></div>
+<div id="read-box" hidden><button type="button" class="btn sm" id="read">Fill in from receipt</button><p class="hint"><span id="read-by"></span> Check every value before you submit.</p></div><p class="hint" id="check-note" hidden></p></div>
 <label class="row"><input type="checkbox" id="lost"> <span>I lost the receipt</span></label>
 <div id="lost-box" class="card-sub stack" hidden><p class="small" id="lost-rule"></p>
 <div class="field"><label for="c-declaration">What was it for, and how was it lost?</label><textarea id="c-declaration" class="input" name="declaration" rows="2" maxlength="500"></textarea></div>
@@ -111,7 +129,7 @@ export async function mountClaims(target, user) {
     show("attention");
   }
 
-  let revision = 0;
+  let revision = 0, checking = 0, polls = 0;
   async function refresh() {
     const current = ++revision;
     if (!month.value) return;
@@ -122,6 +140,16 @@ export async function mountClaims(target, user) {
       history ? api.get("/api/bills" + query + "&all_dates=" + ($("#period").value === "all")) : null,
       admin ? api.get("/api/bills/attention") : null]);
     if (current !== revision) return;
+    // A new claim's AI check takes a few seconds: look again until it is there, but never under HR's hands.
+    clearTimeout(checking);
+    if (admin && polls < 20 && first?.checking) {
+      checking = setTimeout(function again() {
+        if (!panel.isConnected) return;
+        if (document.hidden || panel.contains(document.activeElement)) { checking = setTimeout(again, 4000); return; }
+        polls++;
+        refresh().catch(() => {});
+      }, 4000);
+    }
     if (first) renderAttention(first);
     if (!data) return;
     $("#export").href = "/api/bills/excel" + query;
@@ -139,7 +167,8 @@ export async function mountClaims(target, user) {
     const box = clear($("#attention"));
     if (!data.bills.length) {
       box.append(h("div", {class:"card empty"}, h("b", {}, "Nothing needs special attention"),
-        data.pending ? `${data.pending} open ${data.pending === 1 ? "claim passed" : "claims passed"} every check. See All claims.` : "There are no open claims."));
+        data.checking ? `The AI check is still reading ${data.checking} new ${data.checking === 1 ? "claim" : "claims"}. This list updates by itself.`
+        : data.pending ? `${data.pending} open ${data.pending === 1 ? "claim passed" : "claims passed"} every check. See All claims.` : "There are no open claims."));
       return;
     }
     // A claim is listed once, under its most serious reason; its tags show the others.
@@ -174,6 +203,7 @@ export async function mountClaims(target, user) {
       tracker(b),
       own ? h("p", {class:"small"}, nextStep(b)) : null,
       h("p", {class:"small muted"}, b.check),
+      aiCheck(b, money),
       b.late_reason ? h("p", {class:"small"}, h("b", {}, "Late because: "), b.late_reason) : null,
       b.declaration ? h("p", {class:"small"}, h("b", {}, "No receipt. Employee's statement: "), b.declaration)
         : h("a", {class:"small", href:`/api/bills/${b.id}/receipt`}, "Download receipt"));
@@ -216,6 +246,10 @@ export async function mountClaims(target, user) {
     $("#lost-rule").textContent = `Without a receipt you can claim up to ${rupees(rules.declaration_max)}. You can do this ${rules.declarations_left} more ${rules.declarations_left === 1 ? "time" : "times"} this quarter.`;
     $("#lost").disabled = !rules.declarations_left;
     $("#lost").title = rules.declarations_left ? "" : `You have used your ${rules.declarations_per_quarter} lost-receipt claims for this quarter.`;
+    const readers = rules.readers.join(" or ");
+    $("#read-by").textContent = `This sends the file to ${readers} to read it.`;
+    $("#check-note").hidden = !rules.bill_check;
+    $("#check-note").textContent = `When you submit, ${readers} compares the receipt with your claim, to help HR. A person in HR decides.`;
     $("#late-rule").textContent = `Claims older than ${rules.deadline_days} days need a reason. HR decides if they are still accepted.`;
     update();
   }

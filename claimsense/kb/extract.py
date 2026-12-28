@@ -16,6 +16,10 @@ class ExtractionError(ValueError):
     pass
 
 
+class NoTextError(ExtractionError):
+    """The file opens, but has no text in it: usually a scan."""
+
+
 @dataclass
 class Block:
     kind: str            # heading | text
@@ -43,7 +47,7 @@ def extract(filename: str, data: bytes) -> tuple[str, list[Block]]:
     fn = {"pdf": _pdf, "docx": _docx, "xlsx": _xlsx, "csv": _csv, "md": _markdown, "txt": _plain}[kind]
     blocks = fn(data)
     if not any(b.kind == "text" and b.text.strip() for b in blocks):
-        raise ExtractionError("No readable text was found. If this is a scanned PDF, upload a text-based copy.")
+        raise NoTextError("No readable text was found. If this is a scanned PDF, upload a text-based copy.")
     return kind, blocks
 
 
@@ -126,7 +130,8 @@ def check_office_zip(data: bytes, what: str = "file") -> None:
         raise ExtractionError(f"The {what} expands to far more data than it contains, so it was not opened")
 
 
-def _pdf(data: bytes) -> list[Block]:
+def pdf_pages(data: bytes) -> list[str]:
+    """The text inside a PDF, page by page. A scanned page is empty."""
     from pypdf import PdfReader
 
     try:
@@ -135,11 +140,15 @@ def _pdf(data: bytes) -> list[Block]:
             raise ExtractionError("The PDF is password-protected. Upload an unprotected copy.")
         if len(reader.pages) > MAX_PDF_PAGES:
             raise ExtractionError(f"The PDF has more than {MAX_PDF_PAGES} pages. Split it into separate policies.")
-        pages = [(p.extract_text() or "") for p in reader.pages]
+        return [(p.extract_text() or "") for p in reader.pages]
     except ExtractionError:
         raise
     except Exception as e:  # pypdf raises many types for malformed files
         raise ExtractionError(f"Could not read the PDF ({type(e).__name__})") from e
+
+
+def _pdf(data: bytes) -> list[Block]:
+    pages = pdf_pages(data)
     # drop running headers/footers (lines repeated on most pages) and page numbers
     per_page = [[ln.strip() for ln in p.splitlines()] for p in pages]
     counts = Counter(ln for page in per_page for ln in set(page) if ln)

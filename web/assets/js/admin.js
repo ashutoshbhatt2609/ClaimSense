@@ -238,7 +238,7 @@ function answerSource(turn) {
   if (turn.model === "none") return "Built-in reply";
   if ((turn.outcome || turn.type) === "fallback") return "Unconfirmed";
   const provider = /answered by (?:backup )?provider ([\w-]+)/i.exec(turn.route_reason || "")?.[1];
-  return ({gemini: "Answered by Gemini", groq: "Answered by Groq", mock: "Test response",
+  return ({claude: "Answered by Claude", gemini: "Answered by Gemini", groq: "Answered by Groq", mock: "Test response",
            vertex: "Answered by Vertex AI", selfhosted: "Self-hosted model"})[provider] || "Model response";
 }
 const badge = (kind, text) => text === "Answered"
@@ -334,8 +334,8 @@ async function documents(page) {
           h("td", {}, badge(...STATUS[st]), d.status === "ready" && !d.live ? h("div", { class: "cell-sub" }, "not published yet") : null,
             d.error ? h("div", { class: "cell-sub", style: { color: "var(--bad)" } }, d.error) : null),
           h("td", { class: "num" }, d.clauses, d.held_back ? h("div", { class: "cell-sub", style: { color: "var(--warn)" } }, `${d.held_back} held back`) : null),
-          h("td", {}, badge(d.method === "structured" ? "ok" : d.method === "llm" ? "brand" : "info",
-            { structured: "Stated in file", rules: "Inferred (rules)", llm: "Inferred (LLM)" }[d.method] || d.method),
+          h("td", {}, badge(d.method === "structured" ? "ok" : ["llm", "claude"].includes(d.method) ? "brand" : "info",
+            { structured: "Stated in file", rules: "Inferred (rules)", llm: "Inferred (LLM)", claude: "Read by Claude" }[d.method] || d.method),
             d.extraction_cost_inr ? h("div", { class: "cell-sub" }, inr(d.extraction_cost_inr, 4)) : null),
           h("td", { class: "small muted" }, when(d.uploaded_at)),
           h("td", { class: "r" }, h("button", { class: "btn sm", onclick: (e) => { e.stopPropagation(); reviewDocument(d.id, draw); } }, "Review")));
@@ -818,7 +818,7 @@ async function optimisation(page) {
         "Background jobs": st.runtime.jobs.mode === "inline" ? "off (JOB_MODE=inline: files are read during the upload)"
           : `${st.runtime.jobs.workers ? `${num(st.runtime.jobs.workers)} worker(s) per instance` : "separate worker service"} · ${num(st.runtime.jobs.queued)} waiting, ${num(st.runtime.jobs.running)} running, ${num(st.runtime.jobs.failed)} failed`,
       }).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
-      st.runtime.llm_provider === "mock" ? h("div", { class: "alert warn", style: { marginTop: "12px" } }, "Running on the offline mock model. Set LLM_PROVIDER=gemini and GEMINI_API_KEY for real answers and real token costs.") : null))));
+      st.runtime.llm_provider === "mock" ? h("div", { class: "alert warn", style: { marginTop: "12px" } }, "Running on the offline mock model. Set LLM_PROVIDER=claude and ANTHROPIC_API_KEY (or LLM_PROVIDER=gemini and GEMINI_API_KEY) for real answers and real token costs.") : null))));
   const card = h("div", { class: "card" }, h("div", { class: "card-h" }, h("h2", {}, "Cost ladder from the last evaluation"),
     ev.available ? h("span", { class: "small muted" }, `LLM: ${ev.settings.llm} · embeddings: ${ev.settings.embedder}`) : null));
   if (!ev.available) card.append(h("div", { class: "empty" }, h("b", {}, "No evaluation results yet"), "Run python -m eval.run_eval on the server."));

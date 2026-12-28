@@ -75,7 +75,8 @@ def iso(at: datetime | None) -> str | None:
 
 # ------------------------------------------------------------------ what HR should look at first
 def attention(rows: list[dict], digests: dict[int, str]) -> dict[int, list[str]]:
-    """Why each open claim needs a person: over the limit, late, a possible duplicate, or waiting too long.
+    """Why each open claim needs a person: over the limit, late, a possible duplicate, doubted by the
+    AI check, or waiting too long.
 
     `rows` are all claims (a duplicate of a decided claim matters too); only open ones get reasons.
     Possible duplicate = the same file from anyone, or the same person, day and amount again."""
@@ -94,6 +95,8 @@ def attention(rows: list[dict], digests: dict[int, str]) -> dict[int, list[str]]
             why.append("late")
         if (r["has_receipt"] and files[digests[r["id"]]] > 1) or same[(r["employee"], r["spent_on"], r["paise"])] > 1:
             why.append("duplicate")
+        if (r.get("ai_check") or {}).get("verdict") in ("look", "reject"):
+            why.append("ai")
         if r["submitted_at"] and datetime.fromisoformat(r["submitted_at"]) < slow:
             why.append("waiting")
         if why:

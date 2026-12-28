@@ -1,7 +1,7 @@
 """A company's monthly AI budget (MONTHLY_AI_BUDGET_INR, or `tenant set <company> monthly_ai_budget_inr=5000`).
 
 Counts what was paid to model providers this calendar month (UTC): employee chats, the test console, cache warming,
-document tagging and model trials. At 80% HR sees a warning. At 100% no more model calls are made until next month:
+document reading, receipts, bill checks and model trials. At 80% HR sees a warning. At 100% no more model calls are made until next month:
 employees still get answers from the cache, the limits table or a quoted clause, and uploads are tagged by the rules.
 
 The total is read from the database at most every 30 seconds per process, so a busy company can overshoot by what it
@@ -21,7 +21,7 @@ from .db import utcnow
 from .models import ConfigEntry, Document, ModelTrial, Turn
 
 log = logging.getLogger("claimsense.budget")
-RUNS = ("live", "console", "prewarm", "receipt")
+RUNS = ("live", "console", "prewarm", "receipt", "bill_check")
 
 
 class Budget:

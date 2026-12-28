@@ -1,4 +1,4 @@
-"""LLM clients. Gemini over plain REST (no SDK needed). MockLLM is an offline, extractive stand-in for dev and CI."""
+"""LLM clients. Gemini over plain REST (no SDK needed); Claude is in claude.py. MockLLM is an offline, extractive stand-in for dev and CI."""
 from __future__ import annotations
 
 import base64
@@ -7,7 +7,7 @@ import random
 import re
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ..rag.text import est_tokens, sentences, tokens
 from .quota import LLMUnavailable, Quota, QuotaExceeded, retry_after
@@ -239,10 +239,11 @@ class GeminiLLM:
         return text, pt, ot
 
 
-    def read_file(self, system: str, user: str, model: str, data: bytes, mime: str) -> tuple[str, int, int]:
-        """Raw JSON completion about one image or PDF (receipt reading)."""
+    def read_file(self, system: str, user: str, model: str, data: bytes, mime: str, max_tokens: int = 300,
+                  **_) -> tuple[str, int, int]:
+        """Raw JSON completion about one image or PDF (receipt reading, bill checks)."""
         file = {"mimeType": mime, "data": base64.b64encode(data).decode()}
-        reply = self._call(system, user, model, file=file)
+        reply = self._call(system, user, model, max_tokens=max_tokens, file=file)
         try:
             text = reply["candidates"][0]["content"]["parts"][0].get("text", "")
         except (KeyError, IndexError):
@@ -277,8 +278,37 @@ class VertexLLM(GeminiLLM):
             raise LLMUnavailable(f"Google Cloud sign-in: {type(e).__name__}") from None
 
 
+@dataclass
+class Reply:
+    """What a model wrote, who wrote it, and every call that was paid for on the way (also a first, unusable one)."""
+    text: str
+    model: str
+    provider: str
+    calls: list[dict]                    # {"model", "in", "out", "price"?}, as in LLMResult.calls
+
+
+def ask(llm, method: str, provider: str, system: str, user: str, model: str, *args, **kw) -> Reply:
+    """Call `complete`, `read_file` or `read_policy` on a single client or on the gateway (then with failover)."""
+    if hasattr(llm, "ask"):
+        return llm.ask(method, system, user, model, *args, **kw)
+    text, tokens_in, tokens_out = getattr(llm, method)(system, user, model, *args, **kw)
+    return Reply(text, model, provider, [{"model": model, "in": tokens_in, "out": tokens_out}])
+
+
+def can(llm, method: str) -> list[str]:
+    """Names of the providers that offer `method`, in the order they are tried ("" for a single client)."""
+    if hasattr(llm, "providers"):
+        return [p.name for p in llm.providers if hasattr(p.client, method)]
+    return [getattr(llm, "name", "")] if hasattr(llm, method) else []
+
+
 def get_primary(settings):
     """A client for LLM_PROVIDER."""
+    if settings.llm_provider == "claude":
+        from .claude import ClaudeLLM
+
+        return ClaudeLLM(settings.anthropic_api_key, settings.llm_max_concurrency, settings.llm_timeout,
+                         settings.llm_requests_per_minute)
     if settings.llm_provider == "gemini":
         client = GeminiLLM(settings.gemini_api_key, settings.llm_max_concurrency, settings.llm_timeout,
                            settings.llm_requests_per_minute)
@@ -297,16 +327,23 @@ def get_primary(settings):
 
 def get_llm(settings):
     """The primary model client, wrapped in the LLM gateway when a backup provider is configured."""
-    if not settings.llm_fallback_url:
+    second = settings.second_provider
+    if not settings.llm_fallback_url and settings.llm_provider != "claude":
         return get_primary(settings)
     from .gateway import LLMGateway, OpenAICompatLLM, Provider
 
-    lite = settings.fallback_model_lite
     providers = []
     if not (settings.gemini_saver and not settings.gemini_api_key):
         providers.append(Provider(settings.llm_provider, get_primary(settings),
                                   {"lite": settings.model_lite, "strong": settings.model_strong},
                                   {"lite": settings.price_lite, "strong": settings.price_strong}))
+    if second:                                       # Claude first, Gemini behind it
+        kept = settings.second_models
+        providers.append(Provider(second, get_primary(replace(settings, llm_provider=second)),
+                                  {"lite": kept["lite"], "strong": kept["strong"]}, kept["prices"]))
+    if not settings.llm_fallback_url:
+        return LLMGateway(providers, settings.model_strong, settings.llm_hedge_ms)
+    lite = settings.fallback_model_lite
     backup = OpenAICompatLLM(settings.llm_fallback_url, settings.llm_fallback_key, settings.llm_max_concurrency,
                              settings.llm_timeout)
     if settings.gemini_saver:

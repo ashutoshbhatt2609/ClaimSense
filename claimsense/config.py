@@ -94,7 +94,15 @@ class Settings:
     monthly_ai_budget_inr: float = field(default_factory=lambda: _f("MONTHLY_AI_BUDGET_INR", 0))
 
     # ---- Providers (every one has a local fallback, so the app runs with no external services) ----
-    llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "mock"))        # mock | gemini | vertex | selfhosted
+    llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "mock"))        # mock | claude | gemini | vertex | selfhosted
+    # claude: Claude answers first. Gemini (GEMINI_API_KEY, or VERTEX_PROJECT) becomes the second choice when it is set
+    # up, then LLM_FALLBACK_URL, then the fixed rules. See claimsense/assistant/claude.py.
+    anthropic_api_key: str = field(default_factory=lambda: _env("ANTHROPIC_API_KEY", ""))
+    claude_model_lite: str = field(default_factory=lambda: _env("CLAUDE_MODEL_LITE", "claude-haiku-5-5"))
+    claude_model_strong: str = field(default_factory=lambda: _env("CLAUDE_MODEL_STRONG", "claude-opus-5-6"))
+    price_claude_lite: tuple = field(default_factory=lambda: (_f("PRICE_CLAUDE_LITE_IN", 0.10), _f("PRICE_CLAUDE_LITE_OUT", 0.50)))
+    price_claude_strong: tuple = field(default_factory=lambda: (_f("PRICE_CLAUDE_STRONG_IN", 4.0), _f("PRICE_CLAUDE_STRONG_OUT", 20.0)))
+    second_models: dict | None = None     # MODEL_LITE / MODEL_STRONG and their prices, kept for the second provider
     # vertex: Gemini on Google Cloud in a chosen region, signed in with the server's own Google Cloud identity.
     vertex_project: str = field(default_factory=lambda: _env("VERTEX_PROJECT", ""))
     vertex_location: str = field(default_factory=lambda: _env("VERTEX_LOCATION", "asia-south1"))
@@ -167,8 +175,10 @@ class Settings:
     claim_deadline_days: int = field(default_factory=lambda: int(_f("CLAIM_DEADLINE_DAYS", 30)))
     declaration_max_inr: float = field(default_factory=lambda: _f("DECLARATION_MAX_INR", 1000))
     declarations_per_quarter: int = field(default_factory=lambda: int(_f("DECLARATIONS_PER_QUARTER", 2)))
-    # Let employees fill the claim form from a receipt photo. The file goes to Gemini, so it is off until switched on.
-    receipt_reading: bool = field(default_factory=lambda: _b("RECEIPT_READING", False))
+    # Let employees fill the claim form from a receipt photo, and give HR a second opinion on each new claim. Both send
+    # the receipt to the model provider, so they are off until switched on, or until LLM_PROVIDER=claude is chosen.
+    receipt_reading: bool = field(default_factory=lambda: _b("RECEIPT_READING", _env("LLM_PROVIDER", "") == "claude"))
+    bill_check: bool = field(default_factory=lambda: _b("BILL_CHECK", _env("LLM_PROVIDER", "") == "claude"))
 
     # ---- Quality thresholds ----
     cache_threshold: float = field(default_factory=lambda: _f("CACHE_THRESHOLD", 0.86))
@@ -199,6 +209,13 @@ class Settings:
                 self.llm_provider = "mock"
         else:
             self.gemini_saver = False
+        if self.llm_provider == "claude":
+            self.prewarm_questions = 0            # Claude is asked only when a person needs it
+            if self.second_models is None:        # (a company's copy of these settings has already been through this)
+                self.second_models = {"lite": self.model_lite, "strong": self.model_strong,
+                                      "prices": {"lite": self.price_lite, "strong": self.price_strong}}
+                self.model_lite, self.model_strong = self.claude_model_lite, self.claude_model_strong
+                self.price_lite, self.price_strong = self.price_claude_lite, self.price_claude_strong
         if not self.database_url:
             self.database_url = f"sqlite:///{(self.data_dir / 'claimsense.db').as_posix()}"
 
@@ -221,6 +238,13 @@ class Settings:
     @property
     def google_redirect_uri(self) -> str:
         return self.public_url.rstrip("/") + "/api/auth/google/callback"
+
+    @property
+    def second_provider(self) -> str | None:
+        """Which Gemini stands behind Claude, if one is set up."""
+        if self.llm_provider != "claude":
+            return None
+        return "gemini" if self.gemini_api_key else "vertex" if self.vertex_project else None
 
     def price(self, model: str) -> tuple:
         return self.price_strong if model == self.model_strong else self.price_lite
@@ -245,6 +269,8 @@ class Settings:
                        "(addons/deploy/Dockerfile.production) for better search")
         if self.llm_provider == "gemini" and not self.llm_fallback_url:
             out.append("No backup model provider (LLM_FALLBACK_URL): if Gemini is down, answers quote the clause")
+        if self.llm_provider == "claude" and not (self.second_provider or self.llm_fallback_url):
+            out.append("No second model provider (GEMINI_API_KEY or LLM_FALLBACK_URL): if Claude is down, answers quote the clause")
         if self.chat_retention_days <= 0:
             out.append("CHAT_RETENTION_DAYS=0 keeps chats forever; set a period (e.g. 90) for data minimisation")
         if not self.metrics_token:
@@ -269,6 +295,8 @@ class Settings:
                 problems.append("Set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither")
             if self.llm_provider == "gemini" and not self.gemini_api_key and not (self.gemini_saver and self.llm_fallback_url):
                 problems.append("GEMINI_API_KEY is required when LLM_PROVIDER=gemini")
+            if self.llm_provider == "claude" and not self.anthropic_api_key:
+                problems.append("ANTHROPIC_API_KEY is required when LLM_PROVIDER=claude")
             if self.llm_fallback_url and not self.fallback_model_lite:
                 problems.append("FALLBACK_MODEL_LITE is required when LLM_FALLBACK_URL is set")
             if self.metrics_token and len(self.metrics_token) < 24:
@@ -289,7 +317,7 @@ class Settings:
 
         out: list[str] = []
         one_of("TENANCY", self.tenancy, ("single", "multi"))
-        one_of("LLM_PROVIDER", self.llm_provider, ("mock", "gemini", "vertex", "selfhosted"))
+        one_of("LLM_PROVIDER", self.llm_provider, ("mock", "claude", "gemini", "vertex", "selfhosted"))
         one_of("FILE_STORAGE", self.file_storage, ("db", "disk", "s3", "gcs"))
         one_of("CANDIDATE_MODE", self.candidate_mode, ("off", "shadow", "canary"))
         needs("LLM_BASE_URL", self.llm_base_url, self.llm_provider == "selfhosted", "LLM_PROVIDER=selfhosted")
@@ -319,7 +347,9 @@ class Settings:
         if self.llm_provider not in ("selfhosted", "mock"):
             out.append("SOVEREIGN=1: LLM_PROVIDER must be selfhosted")
         if self.receipt_reading:
-            out.append("SOVEREIGN=1: RECEIPT_READING must be off (it sends receipts to Gemini)")
+            out.append("SOVEREIGN=1: RECEIPT_READING must be off (it sends receipts to the model provider)")
+        if self.bill_check:
+            out.append("SOVEREIGN=1: BILL_CHECK must be off (it sends receipts to the model provider)")
         if self.sentry_dsn:
             out.append("SOVEREIGN=1: SENTRY_DSN must be empty")
         if self.google_enabled:

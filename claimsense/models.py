@@ -437,6 +437,7 @@ class ExpenseBill(Base):
     vendor: Mapped[str | None] = mapped_column(String(120))
     late_reason: Mapped[str | None] = mapped_column(Text)                     # set = sent after the deadline
     declaration: Mapped[str | None] = mapped_column(Text)                     # set = lost receipt, no file
+    ai_check: Mapped[dict | None] = mapped_column(JSON)                       # assistant/bill_check.py; only HR sees it
 
 
 class SavedAnswer(Base):

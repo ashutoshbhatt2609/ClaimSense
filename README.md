@@ -25,7 +25,7 @@ uvicorn claimsense.main:app --reload
 
 Open http://localhost:8000 and sign in with `ADMIN_EMAIL` / `ADMIN_PASSWORD`. On first start the sample policies in `policies/` are loaded and published, so the assistant works straight away (set `SEED_SAMPLE_POLICIES=0` to start empty). With no API key, answers come from an offline mock model, so the full pipeline, costing and evaluation still run.
 
-For real answers set `LLM_PROVIDER=gemini` and `GEMINI_API_KEY`.
+For real answers set `LLM_PROVIDER=claude` and `ANTHROPIC_API_KEY`, or `LLM_PROVIDER=gemini` and `GEMINI_API_KEY`.
 
 ## Deploy
 

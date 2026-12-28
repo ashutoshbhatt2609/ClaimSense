@@ -228,13 +228,18 @@ def _invite_admin(svc, email: str, name: str | None) -> None:
 
 def cmd_check(args) -> int:
     """Pre-flight: print the effective configuration, refuse unsafe production settings, warn about risky ones,
-    and with --live actually reach the database, Redis and the Gemini API."""
+    and with --live actually reach the database, Redis and the model provider (free lookups only)."""
     load_dotenv()
     st = Settings()
     db = st.database_url.split("@")[-1] if "@" in st.database_url else (st.database_url or "SQLite in DATA_DIR")
     print(f"environment     {st.app_env}")
     print(f"database        {db}")
     print(f"llm             {st.llm_provider} ({st.model_lite} / {st.model_strong})")
+    if st.second_provider:
+        print(f"llm second      {st.second_provider} ({st.second_models['lite']} / {st.second_models['strong']})")
+    if st.llm_provider == "claude":
+        print(f"claude sign-in  {'ANTHROPIC_API_KEY' if st.anthropic_api_key else 'no key: uses `ant auth login` on this computer, if done'}")
+        print(f"claude reads    policy PDFs, receipts={'on' if st.receipt_reading else 'off'}, bill checks={'on' if st.bill_check else 'off'}")
     if st.llm_fallback_url:
         print(f"llm backup      {st.llm_fallback_name} ({st.fallback_model_lite} / {st.fallback_model_strong or st.fallback_model_lite})"
               f" via OpenAI-compatible API{f', hedge after {st.llm_hedge_ms:g} ms' if st.llm_hedge_ms else ''}")
@@ -290,10 +295,28 @@ def _live_checks(st: Settings) -> list[str]:
             print("live            redis reachable")
         except Exception as e:  # noqa: BLE001
             problems.append(f"Redis not reachable at REDIS_URL: {type(e).__name__}")
-    if st.llm_provider == "gemini" and st.gemini_api_key:
+    if st.llm_provider == "claude":
+        import anthropic
+
+        client = anthropic.Anthropic(api_key=st.anthropic_api_key or None, timeout=10, max_retries=0)
+        for model in sorted({st.model_lite, st.model_strong}):
+            try:
+                client.models.retrieve(model)                # a lookup: free, and proves the sign-in and the name
+                print(f"live            claude model {model} available")
+            except anthropic.NotFoundError:
+                problems.append(f"Claude model '{model}' does not exist; check CLAUDE_MODEL_LITE/CLAUDE_MODEL_STRONG")
+            except anthropic.APIStatusError as e:
+                problems.append("Anthropic rejected the sign-in" if e.status_code in (401, 403)
+                                else f"Claude API answered HTTP {e.status_code} for {model}")
+                break
+            except Exception as e:  # noqa: BLE001  (not signed in at all is a plain TypeError)
+                problems.append("Not signed in to Claude: set ANTHROPIC_API_KEY" if isinstance(e, TypeError)
+                                else f"Claude API not reachable: {type(e).__name__}")
+                break
+    if (st.llm_provider == "gemini" or st.second_provider == "gemini") and st.gemini_api_key:
         import httpx
 
-        for model in sorted({st.model_lite, st.model_strong}):
+        for model in sorted({(st.second_models or {}).get("lite", st.model_lite), (st.second_models or {}).get("strong", st.model_strong)}):
             try:
                 # Model lookup: free, and proves both the key and the model name.
                 r = httpx.get(f"https://generativelanguage.googleapis.com/v1beta/models/{model}",

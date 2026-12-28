@@ -25,6 +25,10 @@ def llm_cost(settings, model: str, tokens_in: int, tokens_out: int, price: tuple
     return (tokens_in * pin + tokens_out * pout) / 1e6 * settings.usd_inr
 
 
+def calls_cost(settings, calls: list[dict]) -> float:
+    return sum(llm_cost(settings, c["model"], c["in"], c["out"], c.get("price")) for c in calls)
+
+
 @dataclass
 class Meter:
     calls: list[dict] = field(default_factory=list)   # {"model","in","out"}
@@ -34,7 +38,7 @@ class Meter:
 
     def price(self, s, ingest_cost: float) -> dict:
         return {
-            "llm": sum(llm_cost(s, c["model"], c["in"], c["out"], c.get("price")) for c in self.calls),
+            "llm": calls_cost(s, self.calls),
             "embedding": self.embed_seconds * s.cpu_inr_per_sec,
             "vector_db": self.vector_ops * s.vector_inr_per_op,
             "rerank_cpu": self.cpu_seconds * s.cpu_inr_per_sec,

@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer
 
 from .. import claims
-from ..assistant import receipts
+from ..assistant import bill_check, receipts
 from ..db import utcnow
 from ..models import ExpenseBill, TeamAllowance, User
 from .deps import current_user, get_db, require_admin, services
@@ -51,7 +51,8 @@ def rules(request: Request, user: User = Depends(current_user), s: Session = Dep
     return {"deadline_days": st.claim_deadline_days, "declaration_max": st.declaration_max_inr,
             "declarations_per_quarter": st.declarations_per_quarter,
             "declarations_left": max(0, st.declarations_per_quarter - claims.declarations_used(s, user.id)),
-            "receipt_reading": receipts.reader(svc) is not None}
+            "receipt_reading": receipts.reads(svc), "readers": receipts.readers(svc),
+            "bill_check": bill_check.enabled(svc)}
 
 
 @router.get("/check")
@@ -66,7 +67,7 @@ def check(request: Request, category: Category, amount: Annotated[Decimal, Query
 def read_receipt(request: Request, receipt: Annotated[UploadFile, File()], user: User = Depends(current_user)):
     """Suggest the date, amount and vendor from a receipt. Nothing is saved; the employee checks and submits."""
     svc = services(request)
-    if receipts.reader(svc) is None:
+    if not receipts.reads(svc):
         raise HTTPException(404, "Reading receipts is not switched on")
     if not svc.limiter.allow(f"receipt:{user.id}", 10, 60):
         raise HTTPException(429, "Too many receipts at once. Please wait a minute.")
@@ -115,13 +116,23 @@ def submit(request: Request, spent_on: Annotated[date, Form()], amount: Annotate
                        late_reason=late_reason if late else None, declaration=declaration,
                        receipt=data, mime=mime, digest=digest)
     s.add(bill)
+    checked = bool(mime) and bill_check.enabled(svc)          # a lost receipt leaves nothing to compare
+    if checked:
+        bill.ai_check = {"state": "waiting"}
     try:
+        s.flush()
+        if checked:
+            svc.jobs.enqueue(s, bill_check.KIND, {"bill_id": bill.id, "city": city.strip()})
         s.commit()
     except IntegrityError:
         s.rollback()
         if s.scalar(select(ExpenseBill.id).where(ExpenseBill.user_id == user.id, ExpenseBill.digest == digest)):
             raise HTTPException(409, "You already submitted this receipt")
         raise
+    if checked:
+        svc.jobs.wake()
+        if not svc.jobs.background:
+            svc.jobs.drain()
     return {"id": bill.id}
 
 
@@ -138,6 +149,7 @@ def claim_rows(q, user, s, digests=None) -> list[dict]:
         out.append({**{f: getattr(b, f) for f in FIELDS}, "grade": owner.grade if owner else None,
                     "submitted_at": claims.iso(b.submitted_at), "has_receipt": bool(b.mime),
                     "steps": claims.steps(b),
+                    "ai_check": b.ai_check if user.role == "admin" and b.user_id != user.id else None,
                     "can_decide": b.status == "pending" and user.role == "admin" and b.user_id != user.id})
     return out
 
@@ -181,7 +193,9 @@ def needs_attention(admin: User = Depends(require_admin), s: Session = Depends(g
     why = claims.attention(rows, digests)
     bills = [{**r, "reasons": why[r["id"]]} for r in rows if r["id"] in why]
     return {"bills": sorted(bills, key=lambda r: (r["submitted_at"] or "", r["id"])),
-            "pending": sum(r["status"] == "pending" for r in rows), "slow_days": claims.SLOW_DAYS}
+            "pending": sum(r["status"] == "pending" for r in rows),
+            "checking": sum(r["status"] == "pending" and (r["ai_check"] or {}).get("state") == "waiting" for r in rows),
+            "slow_days": claims.SLOW_DAYS}
 
 
 class Budget(BaseModel):
