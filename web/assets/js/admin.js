@@ -704,10 +704,10 @@ async function consolePage(page) {
   const logEl = h("div", { class: "log", style: { minHeight: "380px", maxHeight: "62vh" } });
   const EXAMPLES = ["What is my hotel limit per night?", "Can I claim a cab to a client site?",
     "What per diem do I get on outstation travel?", "Can I claim my mobile bill?", "What if I lose a receipt?"];
-  const traceEmpty = () => h("div", { class: "empty" }, h("div", { class: "empty-ico" }, svg("filesearch")),
+  const traceEmpty = () => h("div", { class: "empty" },
     h("b", {}, "No answer yet"), "Ask a question to see the route, the clauses retrieved and the full cost of the answer.");
   const logEmpty = () => h("div", { class: "welcome", style: { margin: "auto" } },
-    h("div", { class: "empty-ico" }, svg("flask")), h("h2", {}, "Try the assistant as any employee"),
+    h("h2", {}, "Try the assistant as any employee"),
     h("p", { class: "small" }, "Pick a grade and city above, or leave them empty to see the clarifying question."),
     h("div", { class: "chips", style: { justifyContent: "center" } }, EXAMPLES.map((q) => h("button", { class: "chip", onclick: () => { qi.value = q; send(); } }, q))));
   const trace = h("div", { class: "trace" }, traceEmpty());
@@ -870,7 +870,7 @@ async function announcementsPage(page) {
   function draw() {
     const shown = data.items.filter((a) => a.archived === archived);
     clear(list).append(...(shown.length ? shown.map((a) => announcementCard(a, { admin: true, actions: actions(a) }))
-      : [h("div", { class: "card empty" }, h("div", { class: "empty-ico" }, svg("megaphone")),
+      : [h("div", { class: "card empty" },
         h("b", {}, archived ? "Nothing archived" : "No announcements yet"),
         archived ? "Archived announcements are kept here." : "Post policy changes, payroll dates or events to everyone at once.")]));
   }

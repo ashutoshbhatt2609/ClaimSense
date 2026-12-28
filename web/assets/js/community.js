@@ -90,7 +90,7 @@ export async function mountAnnouncements(root, { onChange } = {}) {
         "HR asked everyone to confirm they have read these."))] : []));
     const shown = items.filter((a) => !filter || a.category === filter);
     clear(list).append(...(shown.length ? shown.map((a) => announcementCard(a, { onAck: ack }))
-      : [h("div", { class: "card empty" }, h("div", { class: "empty-ico" }, svg("megaphone")), h("b", {}, "No announcements yet"),
+      : [h("div", { class: "card empty" }, h("b", {}, "No announcements yet"),
         "When HR posts an update for you, it will appear here.")]));
   }
   draw();
@@ -252,11 +252,11 @@ export function mountCommunity(root, { user, admin = false, onChange, phoneToggl
   function emptyState() {
     const c = S.current;
     if (c.kind === "helpdesk") {
-      return h("div", { class: "welcome" }, h("div", { class: "empty-ico" }, svg("lifebuoy")),
+      return h("div", { class: "welcome" },
         h("h2", {}, admin ? "No messages yet" : "Ask HR anything"),
         h("p", {}, admin ? "Messages from this employee will appear here." : "Questions about a claim, payroll, leave or a policy the assistant couldn't answer. Only you and the HR team can see this conversation."));
     }
-    return h("div", { class: "welcome" }, h("div", { class: "empty-ico" }, svg("hash")), h("h2", {}, `Welcome to #${c.name}`),
+    return h("div", { class: "welcome" }, h("h2", {}, `Welcome to #${c.name}`),
       h("p", {}, c.description || "Say hello to start the conversation."));
   }
 

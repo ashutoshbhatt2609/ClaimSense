@@ -462,9 +462,6 @@ pre.json { margin: 0; font-family: var(--mono); font-size: 11.5px; white-space: 
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (max-width: 350px) { .topbar .views button.on .lbl { display: none; } }
 @media (prefers-reduced-motion: reduce) { .spin, .typing i, .toast, .drawer, .overlay { animation: none; } }
-.empty-ico { width: 52px; height: 52px; border-radius: 18px; background: var(--surface-3); color: var(--ink-2); display: grid; place-items: center; margin: 0 auto 12px; }
-.empty-ico svg { width: 24px; height: 24px; }
-.welcome .empty-ico { margin: 0; background: var(--accent); color: var(--accent-ink); }
 .welcome h2 { font-size: 20px; font-weight: 550; }
 .console-bar { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px 22px; flex-wrap: wrap; padding: 18px 22px 14px;
   border-bottom: 1px solid var(--line-2); }
