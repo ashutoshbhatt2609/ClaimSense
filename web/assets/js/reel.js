@@ -6,6 +6,24 @@
   const scenes = Array.from(reel.querySelectorAll(".scene"));
   const screen = find(".screen");
   const ticket = find(".ticket-path");
+  const receiptHeading = ticket.querySelector("b");
+  const receiptStatus = ticket.querySelector("small");
+  const receiptValue = ticket.querySelector("strong");
+  const receiptScenes = [
+    ["HOTEL FOLIO", "PUNE · 1 NIGHT", "₹2,500"],
+    ["ACCESS REQUEST", "EMPLOYEE SIGN-IN", "Sent"],
+    ["HR ACCESS", "REQUEST APPROVED", "Ready"],
+    ["POLICY LIMIT", "EXAMPLE NIGHTLY CAP", "₹3,000"],
+    ["RECEIPT CHECK", "WITHIN CAP", "₹2,500"],
+    ["HR DECISION", "CLAIM APPROVED", "₹2,500"],
+    ["CLAIM RECORD", "REVIEW COMPLETE", "Filed"]
+  ];
+  function showReceipt(index) {
+    const [heading, status, value] = receiptScenes[index];
+    receiptHeading.textContent = heading;
+    receiptStatus.textContent = status;
+    receiptValue.textContent = value;
+  }
   const chat = find(".value-3");
   const message = chat.textContent;
   chat.setAttribute("aria-label", message);
@@ -36,6 +54,7 @@
         const next = Math.min(6, Math.floor(this.time() + .22));
         if (next === selected) return;
         selected = next;
+        showReceipt(next);
         scenes.forEach((scene, i) => { scene.inert = desktop && i !== next; });
       }
     });
@@ -73,6 +92,7 @@
     if (desktop) { screen.addEventListener("pointermove",tilt); screen.addEventListener("pointerleave",reset); }
     return () => {
       reel.classList.remove("motion"); reset();
+      showReceipt(0);
       screen.removeEventListener("pointermove",tilt); screen.removeEventListener("pointerleave",reset);
       scenes.forEach(scene => {scene.inert=false;});
     };
