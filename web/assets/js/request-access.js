@@ -33,8 +33,18 @@ function showStatus(r) {
     $("#name").value = r.name || "";
     const hr = $("#hr");
     hr.append(h("option", { value: "" }, r.contacts.length ? "Select your HR contact" : "No active HR contact available"));
-    for (const c of r.contacts) hr.append(h("option", { value: c.email }, `${c.name} (${c.email})`));
+    for (const c of r.contacts) {
+      const duplicate = r.contacts.some(other => other.name === c.name && other.email !== c.email);
+      hr.append(h("option", { value: c.email }, duplicate ? `${c.name} (${c.email})` : c.name));
+    }
     hr.value = r.hr_email || (r.contacts.length === 1 ? r.contacts[0].email : "");
+    const syncEmail = () => { $("#hr-email").value = hr.value; };
+    hr.addEventListener("change", syncEmail);
+    syncEmail();
+    if (!r.contacts.length) {
+      hr.disabled = true;
+      $("#submit").disabled = true;
+    }
     $("#dept").value = r.department || "";
     $("#note").value = r.note || "";
     if (r.status === "draft") {
@@ -54,7 +64,7 @@ $("#req").addEventListener("submit", async (e) => {
   e.preventDefault();
   clear($("#error"));
   const name = $("#name").value.trim(), hr = $("#hr").value.trim();
-  if (!name || !hr) { errorBox($("#error"), "Enter your name and your HR contact's email."); return; }
+  if (!name || !hr) { errorBox($("#error"), "Enter your name and select your HR contact."); return; }
   const btn = $("#submit");
   btn.disabled = true;
   try {
