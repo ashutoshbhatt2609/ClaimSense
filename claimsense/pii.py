@@ -6,8 +6,9 @@ Two levels:
   including community posts.
 * `Redactor.redact(text)`: the above, plus people's names and street addresses. Used on every message that goes
   to the assistant (employee chat and HR's test console). Names are found three ways, none needing a download:
-    1. the company directory: any full name of a ClaimSense user ("Priya Menon", in any case);
-    2. cue words: "my name is …", "myself …", "Mr/Ms/Dr …", "my manager …", "my colleague …";
+    1. the company directory: any full name of a ClaimSense user ("Priya Menon", "priya menon's", in any case);
+    2. cue words: "my name is …" in any case, and with a capital letter "myself …", "Mr/Ms/Dr …", "my manager …",
+       "my colleague …" (in small letters, "my manager approved" and "my manager arjun" cannot be told apart);
     3. optionally Microsoft Presidio's entity recognition (PII_NER=presidio, needs `presidio-analyzer` and a spaCy
        model), for names the first two miss. Only PERSON is used: locations are left alone because the city
        decides the employee's tier.
@@ -22,6 +23,9 @@ import logging
 import re
 import threading
 import time
+
+from .kb.params import GAZETTEER
+from .rag.text import STOP
 
 log = logging.getLogger("claimsense.pii")
 
@@ -72,6 +76,22 @@ _CUES = re.compile(
 # Capitalised words that are not names (after "this is" etc.): stop the match from eating policy words or places.
 _NOT_NAMES = {"tier", "grade", "the", "a", "an", "my", "it", "travel", "hotel", "policy", "hr", "approved", "on",
               "in", "at", "from", "going", "travelling", "traveling", "flying", "here", "there", "about", "regarding"}
+# "my name is rahul sharma can i claim a cab": with no capitals to go by, the name ends at the first everyday, policy
+# or city word. Those words must survive: the question and the employee's city decide the answer.
+_INTRO = re.compile(r"\b(?:my\s+name\s+is|my\s+name['\u2019]s|i\s+am\s+called)\s+", re.I)
+_INTRO_WORD = re.compile(r"\s*([A-Za-z]\.|[A-Za-z][A-Za-z'\u2019-]*)(?!\w)")
+_AFTER_NAME = STOP | _NOT_NAMES | {w for city in GAZETTEER for w in city.split()} | set("""
+    hello hi please thanks sir madam like know ask asking looking claiming travelled traveled went go stay stayed staying
+    stays paid pay spent bought booked book lost missed submitted submit joined moved working based employee staff intern
+    manager lead level department team office client site policy policies rule claim claims reimbursement reimbursed
+    reimburse expense expenses bill bills receipt receipts invoice amount money budget limit limits cap max maximum
+    allowance eligible entitled entitlement per diem meal meals food dinner lunch cab cabs taxi uber ola auto bus train
+    flight flights ticket tickets hotels room night nights trip trips laundry internet wifi mobile phone laptop medical
+    health insurance hospital leave leaves sick casual holiday wfh salary payroll relocation learning course courses
+    certification email address account number card aadhaar pan ifsc id
+    wrong incorrect incorrectly correct missing misspelt misspelled spelt spelled written printed different changed
+    listed shown same still never also only already yet too
+""".split())
 _ADDR_START = r"(?:flat|house|h\.?\s?no|door|plot|apartment|apt|villa|shop|#|no\.)\s*(?:no\.?|number)?\s*[:#-]?\s*\d+[\w/-]*"
 _ROAD_WORDS = (r"(?:road|rd|street|st|nagar|layout|colony|lane|ln|cross|main|marg|sector|block|phase|stage|avenue|"
               r"enclave|apartments?|residency|society|towers?|vihar|puram|halli|pet|peth|wadi|bagh|ganj|chowk)\b\.?")
@@ -122,7 +142,10 @@ class Redactor:
         names = self._directory()
         if not names:
             return []
-        words = [(m.start(), m.end(), m.group().lower()) for m in re.finditer(r"[A-Za-z][A-Za-z'-]*", text)]
+        words = []
+        for m in re.finditer(r"[A-Za-z][A-Za-z'-]*", text):
+            w = re.sub(r"(?:'s|')$", "", m.group(), flags=re.I)        # "Priya Menon's claim" is still Priya Menon
+            words.append((m.start(), m.start() + len(w), w.lower()))
         spans, i = [], 0
         while i < len(words):
             for n in range(min(self._max_len, len(words) - i), 1, -1):
@@ -150,6 +173,15 @@ class Redactor:
             if keep and keep[0][0].isupper():
                 start = m.start(1)
                 spans.append((start, start + len(" ".join(keep))))
+        for m in _INTRO.finditer(text):
+            start = end = m.end()
+            for _ in range(3):
+                w = _INTRO_WORD.match(text, end)
+                if w is None or w.group(1).lower() in _AFTER_NAME:
+                    break
+                end = w.end()
+            if end > start:
+                spans.append((start, end))
         if self._ner is not None:
             spans += self._ner(text)
         if not spans:

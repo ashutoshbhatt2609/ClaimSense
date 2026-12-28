@@ -44,6 +44,42 @@ def test_only_the_name_is_masked_not_the_words_after_it(r):
     assert out == "my colleague [name removed] said the cab is covered"
 
 
+@pytest.mark.parametrize("text,masked", [
+    ("my name is rahul, can I claim 40,000 rupees?", "my name is [name removed], can I claim 40,000 rupees?"),
+    ("my name is rahul sharma can i claim a cab", "my name is [name removed] can i claim a cab"),
+    ("my name is rahul sharma hotel limit pune", "my name is [name removed] hotel limit pune"),
+    ("my name's s. kumar and i am in mysuru", "my name's [name removed] and i am in mysuru"),
+    ("i am called rahul. what is my per diem?", "i am called [name removed]. what is my per diem?"),
+    ("my name is rahul L3 bengaluru, cab limit?", "my name is [name removed] L3 bengaluru, cab limit?"),
+    ("My name is Rahul sharma, what is my hotel limit?", "My name is [name removed], what is my hotel limit?"),
+])
+def test_a_name_in_small_letters_is_masked_and_the_question_survives(r, text, masked):
+    out, found = r.redact(text)
+    assert out == masked and set(found) == {"name"}
+
+
+@pytest.mark.parametrize("text,masked", [
+    ("Priya Menon's claim is late", "[name removed]'s claim is late"),
+    ("priya menon's cab bill", "[name removed]'s cab bill"),
+    ("PRIYA MENON'S cab bill", "[name removed]'S cab bill"),
+    ("Priya Menon\u2019s Aadhaar is 1234 5678 9012", "[name removed]\u2019s Aadhaar is [Aadhaar removed]"),
+    ("is this 'Priya Menon' or not", "is this '[name removed]' or not"),
+])
+def test_a_directory_name_is_masked_when_something_belongs_to_it(r, text, masked):
+    assert r.redact(text)[0] == masked
+
+
+@pytest.mark.parametrize("text", [
+    "my name is wrong on the ticket, can I still claim?",
+    "my name is not on the hotel bill",
+    "what if my name is misspelt on the invoice?",
+    "can I book my flight myself instead of the travel desk?",
+    "my manager's approval is late, what now?",
+])
+def test_small_letter_sentences_without_a_name_are_left_alone(r, text):
+    assert r.redact(text) == (text, [])
+
+
 def test_one_word_directory_names_are_ignored(r):
     assert r.redact("Can the admin approve my claim?")[1] == []      # "Admin" alone is not a full name
 
