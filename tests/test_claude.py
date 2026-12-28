@@ -231,6 +231,32 @@ def test_the_rules_take_over_when_claude_fails(svc):
     assert "usual rules" in doc["warnings"] and doc["cost"] > 0                  # the failed reply was paid for
 
 
+@pytest.mark.parametrize("server, words", [
+    (dict(status=401), "ANTHROPIC_API_KEY"), (dict(status=402), "billing"), (dict(status=429), "limit"),
+    (dict(status=400), "error 400"), (dict(status=404), OPUS), (dict(status=529), "busy"),
+    (dict(stop="max_tokens"), "too long"), (dict(stop="refusal"), "declined"),
+])
+def test_hr_sees_why_claude_did_not_read_the_file(svc, server, words):
+    doc = upload(svc, Server(**server), make_pdf(PAGE))
+    assert doc["status"] == "ready" and words in doc["warnings"] and "did not answer" not in doc["warnings"]
+
+
+@pytest.mark.parametrize("pasted", ["test-key\n", " test-key ", '"test-key"', "'test-key' "])
+def test_a_key_pasted_with_extra_characters_still_works(monkeypatch, pasted):
+    from claimsense.config import Settings
+    monkeypatch.setenv("ANTHROPIC_API_KEY", pasted)
+    assert Settings().anthropic_api_key == "test-key"
+
+
+def test_two_grade_schemes_are_pointed_out(svc):
+    bands = " ".join(f"For band B{n} the gym limit is INR {n},000 per month." for n in range(1, 7)) * 9
+    with svc.db.session() as s:
+        svc.kb.ingest(s, "bands.md", f"# Band Policy\n\n## 1. Gym for bands\n{bands}\n".encode())
+    assert "It uses grades L1 to L3, but the app is using B1 to B6" in upload(svc, reply(GYM, CHECK), make_pdf(PAGE))["warnings"]
+    with svc.db.session() as s:
+        assert any("Wellness Policy" in w and "one grade scheme" in w for w in svc.kb.draft(s).warnings)
+
+
 # ------------------------------------------------------------------ the bill check
 def verdict(**kw):
     return json.dumps({"receipt_amount": "500", "receipt_date": TODAY, "vendor": "yes", "clause": "", "verdict": "approve",

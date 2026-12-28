@@ -41,6 +41,41 @@ class ClaudeFailed(LLMUnavailable):
     def __init__(self, why: str, tokens: tuple[int, int] = (0, 0)):
         super().__init__(why)
         self.tokens = tokens
+        self.reason = _STOPPED.get(why, "Claude's reply could not be used. Use Re-run to try again")
+
+
+def _unavailable(e: Exception, model: str, kind: type[LLMUnavailable] = LLMUnavailable) -> LLMUnavailable:
+    """An SDK error as ours: the short cause for the log, and in `reason` what HR can do about it."""
+    import anthropic
+
+    status = getattr(e, "status_code", None)
+    said = getattr(e, "body", None)
+    said = said.get("error", said) if isinstance(said, dict) else {}
+    said = " ".join(str(said.get("message") or "").split())[:200] if isinstance(said, dict) else ""
+    if status == 401 or isinstance(e, TypeError):                 # the SDK raises TypeError when there is no key at all
+        reason = "the Claude API key is missing or not accepted. Check ANTHROPIC_API_KEY on the server"
+    elif status == 402:
+        reason = "the Claude account has a billing problem. Check it in the Claude Console"
+    elif status == 429:
+        reason = "the Claude account is over its request or spend limit. Wait a minute, then use Re-run"
+    elif status in (400, 403, 404, 413):
+        reason = f"Claude refused the request for {model} (error {status})" + (f": {said}" if said else "")
+    elif isinstance(e, anthropic.APITimeoutError):
+        reason = "Claude took too long to reply. Use Re-run to try again"
+    elif isinstance(e, anthropic.APIConnectionError):
+        reason = "the server could not reach Claude. Use Re-run to try again"
+    elif isinstance(e, anthropic.APIStatusError):
+        reason = "Claude is busy right now. Wait a few minutes, then use Re-run"
+    else:
+        reason = "the connection to Claude broke. Use Re-run to try again"
+    out = kind(f"HTTP {status}" + (f": {said}" if said else "") if status else type(e).__name__)
+    out.reason = reason.rstrip(".")
+    return out
+
+
+_STOPPED = {"max_tokens": "the policy is too long for one reply. Split it into separate files",
+            "took too long": "Claude took too long to finish. Use Re-run to try again, or split the file",
+            "refusal": "Claude declined to read it"}
 
 
 class ClaudeLLM:
@@ -83,11 +118,9 @@ class ClaudeLLM:
             raise
         except anthropic.RateLimitError as e:
             self.quota.over(model, retry_after(e.response))
-            raise QuotaExceeded(f"{model}: over the provider's quota") from None
-        except anthropic.APIStatusError as e:
-            raise LLMUnavailable(f"HTTP {e.status_code}") from None
-        except Exception as e:  # noqa: BLE001  (network, timeout, or not signed in: the SDK raises a plain TypeError)
-            raise LLMUnavailable(type(e).__name__) from None
+            raise _unavailable(e, model, QuotaExceeded) from None
+        except Exception as e:  # noqa: BLE001  (an error status, network, timeout, or not signed in)
+            raise _unavailable(e, model) from None
         finally:
             self.slots.release()
         self.quota.ok(model)

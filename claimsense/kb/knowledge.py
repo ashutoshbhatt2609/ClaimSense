@@ -48,6 +48,17 @@ def _slug(text: str) -> str:
     return "-".join(words[:3]) or "policy"
 
 
+def grade_clash(texts: list[str], params: Params) -> str:
+    """A warning when a document names its grades differently (L1 to L5) from the scheme in use (B1 to B6). Its limits
+    can then not be tied to anyone's grade, so every one of them would seem to apply to everybody."""
+    own, _ = derive(texts, [])
+    if own.sources["grades"] != "documents" or set(own.grades) & set(params.grades):
+        return ""
+    return (f"It uses grades {own.grades[0]} to {own.grades[-1]}, but the app is using {params.grades[0]} to "
+            f"{params.grades[-1]} from another policy or the settings, so its limits cannot be matched to an employee's "
+            "grade. Keep one grade scheme: archive the policy that does not belong.")
+
+
 def derive_code(name: str, taken: set[str]) -> str:
     words = [w for w in re.findall(r"[a-z]+", name.lower()) if w not in _STOP] or ["doc"]
     if len(words) >= 2:
@@ -295,7 +306,7 @@ class KnowledgeBase:
             except Exception as e:  # noqa: BLE001  (any failure: the rules still work)
                 log.warning("Claude could not read a policy PDF (%s: %s)", type(e).__name__, e)
                 out.calls = list(getattr(e, "calls", []))
-                why = "it did not answer. Use Re-run to try again"
+                why = getattr(e, "reason", "") or "its reply could not be used. Use Re-run to try again"
         if out.parsed is None:
             out.error = f"This PDF is a scan, and Claude could not read it: {why}."
         else:
@@ -323,6 +334,8 @@ class KnowledgeBase:
         extracted, _ = derive(texts, cats)
         params = merge(extracted, self.get_config(s, "param_overrides"))
 
+        clash = grade_clash([f"{x.title}. {x.body}" for x in parsed.sections], params)
+
         labels = [annotate(sec, params) for sec in parsed.sections]
         method = "structured" if parsed.structured else "rules"
         if reading.labels:
@@ -348,7 +361,7 @@ class KnowledgeBase:
                 method = "llm"
 
         used: set[str] = set()
-        warnings: list[str] = list(reading.warnings)
+        warnings: list[str] = [*reading.warnings, *([f"{clash} Then use Re-run on this file."] if clash else [])]
         for i, (sec, lab) in enumerate(zip(parsed.sections, labels), 1):
             if sec.key and not sec.numbered:
                 key = sec.key
@@ -388,6 +401,9 @@ class KnowledgeBase:
         params = merge(extracted, self.get_config(s, "param_overrides"))
         clauses: list[Clause] = []
         warnings: list[str] = []
+        for d in docs:
+            if clash := grade_clash([f"{r.title}. {r.body}" for r in d.clauses if r.included], params):
+                warnings.append(f"“{d.title}”: {clash}")
         seen: set[str] = set()
         for d, r in rows:
             key, n = r.key, 2

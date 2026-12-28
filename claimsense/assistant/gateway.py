@@ -139,16 +139,24 @@ class LLMGateway:
     def _first_success(self, tier: str, fn, method: str, paid: list):
         """Primary first; on failure the next provider. With hedging on, a slow primary also triggers the next one.
         `paid` collects replies that were billed but could not be used (they have `tokens`)."""
+        def failed() -> LLMUnavailable:
+            e = (QuotaExceeded if quota else LLMUnavailable)("all providers failed (" + "; ".join(errors) + ")")
+            e.reason = next(filter(None, reasons), "")
+            return e
+
         def note(p: Provider, e: Exception) -> None:
             errors.append(f"{p.name}: {type(e).__name__}")
+            reasons.append(getattr(e, "reason", ""))
             if any(getattr(e, "tokens", ())):
                 paid.append({"model": p.models[tier], "in": e.tokens[0], "out": e.tokens[1], "price": p.prices[tier],
                              "provider": p.name})
 
         ready = self._ready(method)
         if not ready:
-            raise LLMUnavailable("every model provider is paused after repeated failures")
-        errors, quota = [], 0
+            e = LLMUnavailable("every model provider is paused after repeated failures")
+            e.reason = "Claude is paused for half a minute after repeated failures. Wait, then use Re-run"
+            raise e
+        errors, reasons, quota = [], [], 0
         if self._pool is None or len(ready) == 1:
             for p in ready:
                 try:
@@ -156,7 +164,7 @@ class LLMGateway:
                 except Exception as e:  # noqa: BLE001
                     note(p, e)
                     quota += isinstance(e, QuotaExceeded)
-            raise (QuotaExceeded if quota else LLMUnavailable)("all providers failed (" + "; ".join(errors) + ")")
+            raise failed()
 
         pending: dict = {}
         queue = list(ready)
@@ -181,7 +189,7 @@ class LLMGateway:
                     quota += isinstance(e, QuotaExceeded)
                     if queue:
                         launch()
-        raise (QuotaExceeded if quota else LLMUnavailable)("all providers failed (" + "; ".join(errors) + ")")
+        raise failed()
 
     # ------------------------------------------------------------------ interface used by the app
     def generate(self, system: str, user: str, model: str, **gen) -> LLMResult:

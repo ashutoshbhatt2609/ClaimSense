@@ -18,6 +18,8 @@ from collections import deque
 class LLMUnavailable(RuntimeError):
     """The model could not be used for this turn (busy, failing, or timed out). The pipeline degrades."""
 
+    reason = ""             # the cause in plain words for HR, when the client knows it
+
 
 class QuotaExceeded(LLMUnavailable):
     """This model is over its quota for now. The provider itself is fine, so other models may still work."""

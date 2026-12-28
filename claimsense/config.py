@@ -97,7 +97,8 @@ class Settings:
     llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "mock"))        # mock | claude | gemini | vertex | selfhosted
     # claude: Claude answers first. Gemini (GEMINI_API_KEY, or VERTEX_PROJECT) becomes the second choice when it is set
     # up, then LLM_FALLBACK_URL, then the fixed rules. See claimsense/assistant/claude.py.
-    anthropic_api_key: str = field(default_factory=lambda: _env("ANTHROPIC_API_KEY", ""))
+    # A space, line break or quote mark pasted around the key would make every call fail, so they are dropped.
+    anthropic_api_key: str = field(default_factory=lambda: _env("ANTHROPIC_API_KEY", "").strip(" \t\r\n\"'"))
     claude_model_lite: str = field(default_factory=lambda: _env("CLAUDE_MODEL_LITE", "claude-haiku-5-5"))
     claude_model_strong: str = field(default_factory=lambda: _env("CLAUDE_MODEL_STRONG", "claude-opus-5-6"))
     price_claude_lite: tuple = field(default_factory=lambda: (_f("PRICE_CLAUDE_LITE_IN", 0.10), _f("PRICE_CLAUDE_LITE_OUT", 0.50)))
