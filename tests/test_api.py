@@ -16,9 +16,9 @@ def test_pages_redirect_by_role(client, admin_api):
     assert client.get("/login").status_code == 200
     assert client.get("/admin", follow_redirects=False).status_code == 200      # admin_api signed this client in
     fresh = TestClient(client.app)
-    assert "Check a hotel bill" in client.get("/welcome").text
+    assert "ClaimSense product reel" in client.get("/welcome").text
     landing = fresh.get("/", follow_redirects=False)
-    assert landing.status_code == 200 and "Check a hotel bill" in landing.text
+    assert landing.status_code == 200 and "ClaimSense product reel" in landing.text
     assert client.get("/", follow_redirects=False).headers["location"] == "/admin"
     r = fresh.get("/admin", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"].startswith("/login")
