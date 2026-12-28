@@ -27,7 +27,7 @@ def _env(key: str, default: str) -> str:
 
 
 def _f(key: str, default: float) -> float:
-    return float(os.getenv(key, default))
+    return float(os.getenv(key, "").strip() or default)      # set but empty (hosting dashboards do this) = default
 
 
 def _b(key: str, default: bool) -> bool:
@@ -152,6 +152,8 @@ class Settings:
     prewarm_questions: int = field(default_factory=lambda: int(_f("PREWARM_QUESTIONS", 20)))
     prewarm_max_calls: int = field(default_factory=lambda: int(_f("PREWARM_MAX_CALLS", 500)))
     llm_max_concurrency: int = field(default_factory=lambda: int(_f("LLM_MAX_CONCURRENCY", 32)))   # per process
+    # The provider's quota per model, divided by the number of processes; 0 = do not pace calls (assistant/quota.py)
+    llm_requests_per_minute: int = field(default_factory=lambda: int(_f("LLM_REQUESTS_PER_MINUTE", 0)))
     llm_timeout: float = field(default_factory=lambda: _f("LLM_TIMEOUT_SECONDS", 20))
     mock_llm_latency_ms: float = field(default_factory=lambda: _f("MOCK_LLM_LATENCY_MS", 0))      # load tests only
 
@@ -175,7 +177,21 @@ class Settings:
     queries_per_month: float = field(default_factory=lambda: _f("QUERIES_PER_MONTH", 200000))
     queries_per_policy_version: float = field(default_factory=lambda: _f("QUERIES_PER_POLICY_VERSION", 50000))
 
+    gemini_saver: bool = field(default_factory=lambda: _b("GEMINI_SAVER", False))
+    saver_hosted_backup: bool = field(default_factory=lambda: _b("SAVER_HOSTED_BACKUP", False))
+
     def __post_init__(self):
+        if self.gemini_saver and self.llm_provider == "gemini":
+            self.prewarm_questions = 0
+            self.llm_annotation = False
+            self.candidate_mode = "off"
+            self.llm_hedge_ms = 0
+            if not self.saver_hosted_backup:
+                self.llm_fallback_url = ""
+            if not self.gemini_api_key and not self.llm_fallback_url:
+                self.llm_provider = "mock"
+        else:
+            self.gemini_saver = False
         if not self.database_url:
             self.database_url = f"sqlite:///{(self.data_dir / 'claimsense.db').as_posix()}"
 
@@ -244,7 +260,7 @@ class Settings:
                 problems.append("PUBLIC_URL must be the https:// address people use")
             if bool(self.google_client_id) != bool(self.google_client_secret):
                 problems.append("Set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither")
-            if self.llm_provider == "gemini" and not self.gemini_api_key:
+            if self.llm_provider == "gemini" and not self.gemini_api_key and not (self.gemini_saver and self.llm_fallback_url):
                 problems.append("GEMINI_API_KEY is required when LLM_PROVIDER=gemini")
             if self.llm_fallback_url and not self.fallback_model_lite:
                 problems.append("FALLBACK_MODEL_LITE is required when LLM_FALLBACK_URL is set")

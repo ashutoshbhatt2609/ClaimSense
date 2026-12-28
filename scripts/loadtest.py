@@ -22,6 +22,7 @@ import http.cookiejar
 import json
 import os
 import random
+import sys
 import threading
 import time
 import urllib.error
@@ -52,13 +53,13 @@ def pct(sorted_vals: list[float], p: float) -> float:
     return sorted_vals[min(len(sorted_vals) - 1, int(p * (len(sorted_vals) - 1)))] if sorted_vals else 0.0
 
 
-def run_step(a, convs, session: Client, users: int) -> dict:
-    lat, errors, lock = [], {}, threading.Lock()
+def run_step(a, convs, session: Client, users: int, *, employee_sessions=None) -> dict:
+    lat, errors, outcomes, lock = [], {}, {}, threading.Lock()
     stop = time.time() + a.seconds
 
     def user(uid: int):
         rnd = random.Random(uid * 7919 + users)
-        c = Client(a.url, session.jar, session.csrf)          # same session, own connection
+        c = employee_sessions[uid] if employee_sessions else Client(a.url, session.jar, session.csrf)
         while time.time() < stop:
             conv, conv_id = rnd.choice(convs), None
             for t in conv["turns"]:
@@ -66,9 +67,12 @@ def run_step(a, convs, session: Client, users: int) -> dict:
                     return
                 t0 = time.perf_counter()
                 try:
-                    conv_id = c.call("POST", "/api/chat", {"message": t["q"], "conversation_id": conv_id})["conversation_id"]
+                    reply = c.call("POST", "/api/chat", {"message": t["q"], "conversation_id": conv_id})
+                    conv_id = reply["conversation_id"]
+                    outcome = reply["type"]
                     with lock:
                         lat.append((time.perf_counter() - t0) * 1000)
+                        outcomes[outcome] = outcomes.get(outcome, 0) + 1
                 except urllib.error.HTTPError as e:
                     with lock:
                         errors[f"HTTP {e.code}"] = errors.get(f"HTTP {e.code}", 0) + 1
@@ -89,10 +93,11 @@ def run_step(a, convs, session: Client, users: int) -> dict:
     n, err = len(lat), sum(errors.values())
     return {"users": users, "answers": n, "errors": err, "error_kinds": errors, "rps": n / elapsed,
             "p50": pct(lat, .50), "p95": pct(lat, .95), "p99": pct(lat, .99),
-            "error_rate": err / max(1, n + err)}
+            "error_rate": err / max(1, n + err), "outcomes": outcomes}
 
 
 def main():
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")      # Windows consoles and files: the rupee sign
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", default="http://localhost:8000")
     ap.add_argument("--email", required=True, help="employee test account (password in LOADTEST_PASSWORD)")

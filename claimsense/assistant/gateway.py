@@ -19,12 +19,12 @@ import json
 import logging
 import re
 import threading
-import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 
 from ..rag.text import est_tokens
-from .llm import CircuitBreaker, LLMResult, LLMUnavailable
+from .llm import CircuitBreaker, LLMResult, LLMUnavailable, post
+from .quota import Quota, QuotaExceeded
 
 log = logging.getLogger("claimsense.gateway")
 
@@ -47,37 +47,14 @@ class OpenAICompatLLM:
                                          limits=httpx.Limits(max_connections=max_concurrency,
                                                              max_keepalive_connections=max_concurrency))
         self.slots = threading.BoundedSemaphore(max_concurrency)
+        self.quota = Quota()                      # no pacing of its own, but a 429 still pauses the model
 
     def _call(self, system: str, user: str, model: str, max_tokens: int = 300) -> dict:
-        import httpx
-
         body = {"model": model, "temperature": 0.1, "max_tokens": max_tokens,
                 "response_format": {"type": "json_object"},
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
         headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
-        if not self.slots.acquire(timeout=10):
-            raise LLMUnavailable("too many model calls in flight")
-        try:
-            delay = 0.8
-            for attempt in range(3):
-                try:
-                    r = self.http.post(self.url, json=body, headers=headers)
-                except httpx.TransportError as e:
-                    if attempt == 2:
-                        raise LLMUnavailable(f"network: {type(e).__name__}") from None
-                else:
-                    if r.status_code == 200:
-                        return r.json()
-                    if r.status_code not in (429, 500, 502, 503, 504) or attempt == 2:
-                        raise LLMUnavailable(f"HTTP {r.status_code}")
-                    retry_after = r.headers.get("retry-after", "")
-                    if retry_after.isdigit():
-                        delay = min(float(retry_after), 8.0)
-                time.sleep(delay)
-                delay *= 2
-            raise LLMUnavailable("retries exhausted")
-        finally:
-            self.slots.release()
+        return post(self, model, self.url, body, lambda: headers)
 
     @staticmethod
     def _text(data: dict) -> str:
@@ -147,7 +124,10 @@ class LLMGateway:
         """Call one provider, keep its breaker and counters up to date, and price the calls with its own rates."""
         try:
             res = fn(p.client, p.models[tier])
-        except Exception as e:  # noqa: BLE001  (every provider failure is handled the same way)
+        except QuotaExceeded as e:             # this model is over quota; the provider is not broken
+            log.warning("Provider %s: %s", p.name, e)
+            raise
+        except Exception as e:  # noqa: BLE001  (every other provider failure is handled the same way)
             p.breaker.failure()
             p.failures += 1
             log.warning("Provider %s failed (%s: %s)", p.name, type(e).__name__, e)
@@ -161,14 +141,15 @@ class LLMGateway:
         ready = self._ready()
         if not ready:
             raise LLMUnavailable("every model provider is paused after repeated failures")
-        errors = []
+        errors, quota = [], 0
         if self._pool is None or len(ready) == 1:
             for p in ready:
                 try:
                     return p, self._run(p, tier, fn)
                 except Exception as e:  # noqa: BLE001
                     errors.append(f"{p.name}: {type(e).__name__}")
-            raise LLMUnavailable("all providers failed (" + "; ".join(errors) + ")")
+                    quota += isinstance(e, QuotaExceeded)
+            raise (QuotaExceeded if quota else LLMUnavailable)("all providers failed (" + "; ".join(errors) + ")")
 
         pending: dict = {}
         queue = list(ready)
@@ -190,9 +171,10 @@ class LLMGateway:
                     return p, f.result()
                 except Exception as e:  # noqa: BLE001
                     errors.append(f"{p.name}: {type(e).__name__}")
+                    quota += isinstance(e, QuotaExceeded)
                     if queue:
                         launch()
-        raise LLMUnavailable("all providers failed (" + "; ".join(errors) + ")")
+        raise (QuotaExceeded if quota else LLMUnavailable)("all providers failed (" + "; ".join(errors) + ")")
 
     # ------------------------------------------------------------------ interface used by the app
     def generate(self, system: str, user: str, model: str, **gen) -> LLMResult:
@@ -208,6 +190,10 @@ class LLMGateway:
         tier = self._tier(model)
         _, out = self._first_success(tier, lambda client, m: client.complete(system, user, m, max_tokens=max_tokens))
         return out
+
+    @property
+    def quota(self) -> Quota | None:
+        return getattr(self.providers[0].client, "quota", None)
 
     def status(self) -> list[dict]:
         return [{"name": p.name, "lite": p.models["lite"], "strong": p.models["strong"],

@@ -18,6 +18,7 @@ from ..config import Levers
 from ..privacy import erase_history, export_user
 from ..db import utcnow
 from ..kb.knowledge import KnowledgeBase, Snapshot
+from ..kb.params import GAZETTEER
 from ..models import Conversation, ConversationState, Message, User
 from . import reviews
 from .deps import current_user, get_db, services
@@ -147,6 +148,7 @@ def _run_turn(svc, user: User, conversation_id: str | None, text: str, removed: 
     conv.updated_at = utcnow()
     s.commit()
     return {"conversation_id": conv.id, "message_id": reply.id, "type": result["type"], "answer": result["answer"],
+            "policy_excerpt": result["model"] == "extractive" and result["type"] == "answer",
             "citations": result["citations"], "question": text, "redacted": removed, "profile": result["profile"]}
 
 
@@ -222,6 +224,7 @@ def conversation(conv_id: str, user: User = Depends(current_user), s: Session = 
     return {"id": conv.id, "title": conv.title,
             "messages": [{"id": m.id, "role": m.role, "content": m.content, "feedback": m.feedback,
                           "type": m.meta.get("type"), "citations": m.meta.get("citations", []),
+                          "policy_excerpt": m.meta.get("model") == "extractive" and m.meta.get("type") == "answer",
                           "redacted": m.meta.get("redacted", []), "created_at": m.created_at.isoformat() + "Z"}
                          for m in conv.messages]}
 
@@ -273,11 +276,19 @@ def feedback(message_id: int, body: FeedbackIn, user: User = Depends(current_use
 
 
 @router.get("/entitlements")
-def my_entitlements(request: Request, user: User = Depends(current_user)):
+def my_entitlements(request: Request, user: User = Depends(current_user), destination: str | None = None):
     snap = services(request).kb.current()
-    return {"grade": user.grade, "city": user.city,
-            "tier": snap.params.tier_label(snap.params.tier_of(user.city)) if user.city else None,
-            "kb_version": snap.version, "groups": entitlements(snap, user.grade, user.city)}
+    params = snap.params
+    cities = {c for c in GAZETTEER.union(params.cities) if params.tier_of(c) in params.tiers}
+    city = user.city
+    if destination is not None:
+        canonical = params.canonical_city(destination)
+        if canonical not in cities or not user.grade:
+            raise HTTPException(422, "A recognized destination and an employee grade are required.")
+        city = canonical.title()
+    return {"grade": user.grade, "city": city, "destinations": sorted(c.title() for c in cities),
+            "tier": params.tier_label(params.tier_of(city)) if city else None,
+            "kb_version": snap.version, "groups": entitlements(snap, user.grade, city)}
 
 
 @router.get("/clauses/{key}")

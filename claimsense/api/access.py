@@ -86,7 +86,9 @@ class RequestIn(BaseModel):
 
 @public.get("/me")
 def my_request(request: Request, s: Session = Depends(get_db)):
-    return _out(_mine(request, s))
+    row = _mine(request, s)
+    contacts = s.scalars(select(User).where(User.role == "admin", User.is_active.is_(True)).order_by(User.name))
+    return {**_out(row), "contacts": [{"name": u.name, "email": u.email} for u in contacts]}
 
 
 @public.post("/submit")
@@ -99,6 +101,8 @@ def submit(body: RequestIn, request: Request, s: Session = Depends(get_db)):
         raise HTTPException(409, "This request has already been decided")
     if body.hr_email == row.email:
         raise HTTPException(400, "Enter your HR contact's email, not your own")
+    if not s.scalar(select(User.id).where(User.email == body.hr_email, User.role == "admin", User.is_active.is_(True))):
+        raise HTTPException(422, "Select an active HR contact")
     row.name, row.hr_email = body.name.strip(), body.hr_email
     row.department = (body.department or "").strip() or None
     row.note = (body.note or "").strip() or None

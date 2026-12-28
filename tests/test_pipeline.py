@@ -61,6 +61,16 @@ def test_no_clarification_when_profile_known(svc):
     assert r["type"] == "answer" and "5,000" in r["answer"]
 
 
+def test_room_allowance_uses_employee_grade_and_destination(svc):
+    for grade, city, cap in (("L2", "Mumbai", "3,500"), ("L3", "Mysuru", "3,500"),
+                             ("L4", "Mumbai", "8,000")):
+        reply = svc.assistant.chat(f"room-{grade}", "What's the most I can spend on a room for one night?",
+                                   {"grade": grade, "city": city})
+        assert reply["type"] == "answer"
+        assert reply["citations"][0]["id"] == "TRV-3.1"
+        assert cap in reply["answer"]
+
+
 def test_not_eligible_by_grade(svc):
     r = svc.assistant.chat("m", "Can I claim my mobile bill?", {"grade": "L2", "city": "Pune"})
     assert "not eligible" in r["answer"] and r["citations"][0]["id"] == "EXP-3.2"

@@ -1,6 +1,8 @@
 """Embeddings. bge-small runs locally on CPU (no per-call fee). A hashing embedder is the zero-install fallback."""
 from __future__ import annotations
 
+from functools import lru_cache
+
 import numpy as np
 
 
@@ -30,6 +32,7 @@ class HashEmbedder:
     def embed_docs(self, texts: list[str]) -> np.ndarray:
         return self._embed(texts)
 
+    @lru_cache(maxsize=4096)                       # one embedder lives for the whole process; callers never modify it
     def embed_query(self, text: str) -> np.ndarray:
         return self._embed([text])[0]
 
@@ -47,6 +50,7 @@ class BGEEmbedder:
     def embed_docs(self, texts: list[str]) -> np.ndarray:
         return np.asarray(self._m.encode(texts, normalize_embeddings=True, batch_size=32), dtype=np.float32)
 
+    @lru_cache(maxsize=4096)
     def embed_query(self, text: str) -> np.ndarray:
         return np.asarray(self._m.encode([self._prefix + text], normalize_embeddings=True)[0], dtype=np.float32)
 

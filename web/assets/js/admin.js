@@ -1,3 +1,4 @@
+import { mountClaims } from "./claims.js";
 import {
   api, boot, changePassword, clear, confirmBox, dateTime, download, errorBox, field, h, initials, inr, limitText, logo,
   modal, num, pct, signOut, ava, longDate, fileSize, loader, csvCell, svg, switchEl, tierLabel, toast, when, $,
@@ -10,7 +11,7 @@ const root = $("#page");
 const ROUTES = [
   ["overview", "Overview", "home"], ["documents", "Policy documents", "doc"], ["parameters", "Policy parameters", "sliders"],
   ["employees", "Employees", "users"], ["announcements", "Announcements", "megaphone"], ["community", "Community", "hash"],
-  ["reviews", "Answer reviews", "thumbdown"],
+  ["claims", "Claims", "doc"], ["reviews", "Answer reviews", "thumbdown"],
   ["console", "Test console", "flask"], ["optimisation", "Cost optimisation", "gauge"], ["audit", "Audit log", "list"],
 ];
 const COMPONENT_LABELS = { llm: "LLM tokens", embedding: "Embeddings", vector_db: "Vector DB", rerank_cpu: "Retrieval + rerank",
@@ -91,7 +92,7 @@ async function route() {
   document.querySelectorAll("#nav a[data-route]").forEach((a) => a.classList.toggle("active", a.dataset.route === id));
   const activeLink = document.querySelector("#nav a.active");
   if (activeLink && matchMedia("(max-width: 900px)").matches) activeLink.scrollIntoView({ block: "nearest", inline: "center" });
-  const fn = { overview, documents, parameters, employees, announcements: announcementsPage, community: communityPage, reviews: reviewsPage,
+  const fn = { claims: target => mountClaims(target, S.user), overview, documents, parameters, employees, announcements: announcementsPage, community: communityPage, reviews: reviewsPage,
     console: consolePage, optimisation, audit }[id] || overview;
   const token = (S.routeToken = (S.routeToken || 0) + 1);
   clear(root).append(loader());
@@ -788,12 +789,19 @@ async function optimisation(page) {
     h("div", { class: "card" }, h("div", { class: "card-h" }, h("h2", {}, "Runtime")),
       h("div", { class: "card-b" }, h("dl", { class: "kv" }, Object.entries({
         Environment: st.runtime.environment, "LLM provider": st.runtime.llm_provider, "Cheap model": st.runtime.model_lite,
+        ...(st.runtime.gemini_saver ? { "Gemini saver": st.runtime.llm_provider === "mock"
+          ? "Offline policy answers" : st.runtime.llm_providers
+          ? "Hosted failover, one attempt per available provider, then a policy excerpt"
+          : "One Lite attempt per chat turn, then a policy excerpt" } : {}),
         "Strong model": st.runtime.model_strong, Embeddings: st.runtime.embedder, Reranker: st.runtime.reranker,
         "Vector store": st.runtime.vector_store, "Cache and sessions": st.runtime.cache, Database: st.runtime.database,
         "Infra cost / month": inr(st.costs.infra_inr_per_month, 0), "Queries / month (for amortising)": num(st.costs.queries_per_month),
         "Model failover": st.runtime.llm_providers
           ? st.runtime.llm_providers.map((p) => `${p.name} (${p.state === "open" ? "paused" : "ok"}, ${num(p.served)} served, ${num(p.failures)} failed)`).join(" → ") + " → quote the clause"
           : "none (if the model fails, answers quote the clause)",
+        ...(st.runtime.quota ? { "Model quota": [st.runtime.quota.per_minute ? `${num(st.runtime.quota.per_minute)} requests a minute per model` : "calls are not paced (LLM_REQUESTS_PER_MINUTE)",
+          ...Object.entries(st.runtime.quota.last_minute).map(([m, n]) => `${m}: ${num(n)} in the last minute`),
+          ...Object.entries(st.runtime.quota.paused).map(([m, sec]) => `${m} over quota, paused ${num(sec)} s`)].join(" · ") } : {}),
         "Cache pre-warming": !st.runtime.prewarm.enabled ? "off (PREWARM_QUESTIONS=0)"
           : st.runtime.prewarm.running ? "running now"
           : st.runtime.prewarm.last ? `${st.runtime.prewarm.last.version}: ${num(st.runtime.prewarm.last.questions)} questions × ${num(st.runtime.prewarm.last.scopes)} grade/tier scopes, ${num(st.runtime.prewarm.last.stored)} answers stored (${num(st.runtime.prewarm.last.rules)} from rules), ${num(st.runtime.prewarm.last.llm_calls)} model calls, ${inr(st.runtime.prewarm.last.cost_inr, 2)}` + (st.runtime.prewarm.last.stopped ? ` · stopped: ${st.runtime.prewarm.last.stopped}` : "")

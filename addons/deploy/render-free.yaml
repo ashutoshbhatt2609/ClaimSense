@@ -2,6 +2,8 @@
 #   Render dashboard → New → Blueprint → pick the repository → Blueprint Path: addons/deploy/render-free.yaml
 # Free plans: the web service sleeps after 15 idle minutes; the database is deleted 30 days after it is created
 # (14 days' grace). See docs/DEPLOY.md, "Free deployment".
+# CHAT_RETENTION_DAYS=90 and MONTHLY_AI_BUDGET_INR=500 come from the Dockerfile. Render ignores new "sync: false"
+# entries on a Blueprint that already exists: add those by hand (docs/SETUP.md).
 services:
   - type: web
     name: claimsense
@@ -37,10 +39,36 @@ services:
         value: gemini
       - key: GEMINI_API_KEY
         sync: false
+      - key: LLM_REQUESTS_PER_MINUTE
+        sync: false            # your Gemini quota per model (AI Studio, Rate limits) / number of processes; empty = off
       - key: SIE_URL
         sync: false          # https://<you>-<space>.hf.space ; leave empty to use the built-in search
       - key: SIE_API_KEY
         sync: false          # Hugging Face read token (private Space)
+      # ---- secrets Render generates once and keeps (see them in Render -> Environment) ----
+      - key: AUDIT_SIGNING_KEY
+        generateValue: true     # signs the audit log, so edits to it are detected
+      - key: DATA_ENCRYPTION_KEY
+        generateValue: true     # encrypts uploaded files. Keep a copy in a password manager: no key, no files
+      - key: METRICS_TOKEN
+        generateValue: true     # password for /metrics
+      # ---- optional; leave empty to skip ----
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_ALLOWED_DOMAINS
+        sync: false
+      - key: LLM_FALLBACK_URL
+        sync: false
+      - key: SAVER_HOSTED_BACKUP
+        sync: false             # set to 1 only when using an approved hosted backup
+      - key: LLM_FALLBACK_KEY
+        sync: false
+      - key: FALLBACK_MODEL_LITE
+        sync: false
+      - key: SENTRY_DSN
+        sync: false
       - key: SEED_SAMPLE_POLICIES
         value: "1"
 

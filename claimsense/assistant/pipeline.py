@@ -14,11 +14,13 @@ from ..costs import Ledger, Meter
 from ..kb.annotate import scan_injection
 from ..kb.knowledge import KnowledgeBase
 from ..pii import strip_masks
+from ..rag.text import search_wording
 from . import grounding, prompts, rules, trip
 from .dialogue import clarify_text, is_followup, missing_details, standalone
 from .llm import CircuitBreaker, MockLLM
 from .router import route
-from .state import SemanticCache, Sessions
+from .quota import QuotaExceeded
+from .state import Flights, SemanticCache, Sessions, _norm
 
 log = logging.getLogger("claimsense.assistant")
 
@@ -38,6 +40,7 @@ class Assistant:
         self.cache = SemanticCache(kv, settings.cache_threshold)
         self.sessions = Sessions(ledger.db)
         self.breaker = CircuitBreaker()
+        self.flights = Flights()
         self.extractive = MockLLM()          # zero-cost, grounded answers when the model is unavailable
         self.metrics = None                  # observability.Metrics, set by Services
         self.budget = None                   # budget.Budget: no model calls once the month's budget is used
@@ -84,6 +87,7 @@ class Assistant:
             followup = is_followup(question, state.get("last_q"))
         full_q = standalone(question, state) if followup else question
         retrieval_q = f"{question} {question} {state['last_q']}" if followup else question
+        retrieval_q = search_wording(retrieval_q)
 
         grade = params.find_grade(full_q) or prof.get("grade")
         if grade and grade not in params.grades:
@@ -113,6 +117,10 @@ class Assistant:
         # 3. Retrieval (dense only in basic mode; hybrid + rerank + top-3 when tuned).
         step("searching")
         hits = snap.index.retrieve(retrieval_q + trip.hint(scope_trip), qvec, grade, tier, levers.retrieval, meter)
+        # A domestic city can trigger a travel hint even when the answer is a
+        # general nightly cap. Retry the employee's terms if the hint hid all hits.
+        if not hits and scope_trip == "domestic" and levers.retrieval:
+            hits = snap.index.retrieve(retrieval_q, qvec, grade, tier, True, meter)
         if not hits or snap.index.coverage(retrieval_q, hits) < self.s.refuse_below:
             return self._finish(ctx, full_q, "refuse", REFUSE, [], "none", "not in policy", grounded=True, hits=hits)
 
@@ -138,31 +146,45 @@ class Assistant:
         # 6. Route, generate, check grounding; escalate once, then fall back.
         focus = question if followup else full_q     # what the employee is asking about right now
         model, reason = route(focus, hits, self.s, levers)
+        if self.s.gemini_saver:
+            model, reason = self.s.model_lite, "Gemini saver: one Lite attempt"
         system, user = prompts.build(full_q, hits, {**prof, "grade": grade, "city": city}, tier, state,
                                      levers.trimming, params)
         gen = dict(question=focus, hits=hits, grade=grade, tier=tier, params=params)
         step("writing")
         trial = conv_id if run == "live" and not prewarm else None     # candidate models see live conversations only
-        res, model, reason = self._generate(system, user, model, reason, gen, trial)
-        meter.calls += res.calls
-        step("checking")
-        ok, why = grounding.check(res.answer, res.citations, hits, params)
-        if not ok and model not in (self.s.model_strong, "extractive"):
-            model, reason = self.s.model_strong, f"{reason}; escalated ({why})"
+        with self.flights.join(f"{scope}|{_norm(full_q)}" if levers.cache else None) as answered:
+            if answered:                                 # a colleague asked exactly this a moment ago
+                hit, sim = self._cache_lookup(scope, qvec, full_q)
+                if hit:
+                    p = hit["p"]
+                    return self._finish(ctx, full_q, "answer", p["answer"], p["citations"], "cache",
+                                        f"cache hit ({sim:.2f}), asked at the same moment", cache_hit=True, grounded=True,
+                                        hits=hits, root=question if not followup else None)
             res, model, reason = self._generate(system, user, model, reason, gen, trial)
             meter.calls += res.calls
+            step("checking")
             ok, why = grounding.check(res.answer, res.citations, hits, params)
-        if not ok:
-            return self._finish(ctx, full_q, "fallback", FALLBACK, [], model, f"{reason}; {why}", grounded=False,
-                                hits=hits)
+            if not ok and self.s.gemini_saver and model != "extractive":
+                res = self.extractive.generate(system, user, "extractive", **gen)
+                model, reason = "extractive", f"{reason}; grounding failed ({why}), quoted the clause"
+                ok, why = grounding.check(res.answer, res.citations, hits, params)
+            elif not ok and model not in (self.s.model_strong, "extractive"):
+                model, reason = self.s.model_strong, f"{reason}; escalated ({why})"
+                res, model, reason = self._generate(system, user, model, reason, gen, trial, switch=False)
+                meter.calls += res.calls
+                ok, why = grounding.check(res.answer, res.citations, hits, params)
+            if not ok:
+                return self._finish(ctx, full_q, "fallback", FALLBACK, [], model, f"{reason}; {why}", grounded=False,
+                                    hits=hits)
 
-        if trial and self.rollout is not None and model != "extractive" and self.rollout.picks("shadow", trial):
-            self.rollout.shadow(system, user, model, gen, res.citations)
-        # A quoted clause is a stand-in while the model is unavailable: do not keep serving it after recovery.
-        if levers.cache and model != "extractive":
-            self._cache_store(scope, qvec, full_q, {"answer": res.answer, "citations": res.citations})
-        return self._finish(ctx, full_q, "answer", res.answer, res.citations, model, reason, grounded=True,
-                            hits=hits, root=question if not followup else None, used={"grade": grade, "tier": tier})
+            if trial and self.rollout is not None and model != "extractive" and self.rollout.picks("shadow", trial):
+                self.rollout.shadow(system, user, model, gen, res.citations)
+            # A quoted clause is a stand-in while the model is unavailable: do not keep serving it after recovery.
+            if levers.cache and model != "extractive":
+                self._cache_store(scope, qvec, full_q, {"answer": res.answer, "citations": res.citations})
+            return self._finish(ctx, full_q, "answer", res.answer, res.citations, model, reason, grounded=True,
+                                hits=hits, root=question if not followup else None, used={"grade": grade, "tier": tier})
 
     # ------------------------------------------------------------------
     def _cache_lookup(self, scope, qvec, question):
@@ -179,7 +201,7 @@ class Assistant:
         except Exception as e:  # noqa: BLE001
             log.warning("Semantic cache unavailable (%s); answer not cached", type(e).__name__)
 
-    def _generate(self, system, user, model, reason, gen, trial=None):
+    def _generate(self, system, user, model, reason, gen, trial=None, switch=True):
         """Call the model. If it is unavailable (outage, quota, timeout, or the circuit breaker is open), answer
         straight from the best retrieved clause instead of failing: grounded, cited, and free."""
         spent: list = []                                 # a rejected candidate answer is still paid for
@@ -197,10 +219,18 @@ class Assistant:
                 self.breaker.success()
                 res.calls = spent + res.calls
                 via = getattr(res, "provider", None)
-                if via and via != getattr(self.llm, "providers", [None])[0].name:
+                if via and via != self.s.llm_provider:
                     reason = f"{reason}; answered by backup provider {via}"
                 return res, model, reason
-            except Exception as e:  # noqa: BLE001  (any provider failure degrades the same way)
+            except QuotaExceeded as e:                   # quotas are per model, so the other one may have room
+                log.warning("%s", e)
+                other = self.s.model_lite if model == self.s.model_strong else self.s.model_strong
+                if switch and other != model and not self.s.gemini_saver:
+                    res, used, reason = self._generate(system, user, other, f"{reason}; {model} over quota", gen, switch=False)
+                    res.calls = spent + res.calls
+                    return res, used, reason
+                why = "model quota used up"
+            except Exception as e:  # noqa: BLE001  (any other provider failure degrades the same way)
                 self.breaker.failure()
                 log.warning("LLM call failed (%s); answering from the clause directly", type(e).__name__)
         res = self.extractive.generate(system, user, "extractive", **gen)

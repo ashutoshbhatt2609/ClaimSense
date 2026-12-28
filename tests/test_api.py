@@ -92,6 +92,19 @@ def test_entitlements_are_personal(employee_api):
     assert not [i for i in groups["cab"]["items"] if i["clause"] == "TRV-1.1"]   # superseded for Tier-1
 
 
+def test_destination_preview_uses_current_grade_and_preserves_profile(employee_api):
+    path = "/api/entitlements"
+    home = employee_api.get(path).json()
+    assert "Mysuru" in home["destinations"]
+    preview = employee_api.get(path, params={"destination": "Mysuru"}).json()
+    assert (preview["city"], preview["tier"], preview["grade"]) == ("Mysuru", "Tier-2", home["grade"])
+    groups = {g["category"]: g["items"] for g in preview["groups"]}
+    assert [(i["amount"], i["clause"]) for i in groups["hotel"]] == [(2500.0, "TRV-3.1")]
+    assert any(i["amount"] == 500 and i["clause"] == "TRV-1.1" for i in groups["cab"])
+    assert employee_api.get(path, params={"destination": "Unknown place"}).status_code == 422
+    assert employee_api.get(path).json() == home
+
+
 def test_hr_upload_review_publish_flow(admin_api, employee_api):
     r = admin_api.post("/api/admin/documents", files=[("files", ("wellness.txt", NEW_POLICY, "text/plain"))])
     res = r.json()["results"][0]

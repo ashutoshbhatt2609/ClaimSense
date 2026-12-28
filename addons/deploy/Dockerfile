@@ -8,7 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_
 WORKDIR /app
 
 COPY requirements.txt ./
-RUN pip install -r requirements.txt
+RUN pip install -r requirements.txt "sentry-sdk>=2.0"      # error reports: off until SENTRY_DSN is set
 
 COPY claimsense ./claimsense
 COPY web ./web
@@ -21,6 +21,10 @@ USER claimsense
 
 # One process fits the free plan's 512 MB; the built-in hashing embedder needs no model download.
 ENV APP_ENV=production DATA_DIR=/app/data WEB_CONCURRENCY=1 PORT=8000 EMBEDDER=hash RERANKER=lexical
+# On by default here; a value set on the host wins. Chats idle for 90 days are deleted, and model calls stop for the
+# month at Rs 500 (answers then come from the cache, the limits table or a quoted clause). 0 turns either off.
+ENV CHAT_RETENTION_DAYS=90 MONTHLY_AI_BUDGET_INR=500
+ENV GEMINI_SAVER=1
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \

@@ -31,7 +31,10 @@ function showStatus(r) {
     const r = await api.get("/api/access/me", { quiet401: true });
     $("#email").value = r.email;
     $("#name").value = r.name || "";
-    $("#hr").value = r.hr_email || "";
+    const hr = $("#hr");
+    hr.append(h("option", { value: "" }, r.contacts.length ? "Select your HR contact" : "No active HR contact available"));
+    for (const c of r.contacts) hr.append(h("option", { value: c.email }, `${c.name} (${c.email})`));
+    hr.value = r.hr_email || (r.contacts.length === 1 ? r.contacts[0].email : "");
     $("#dept").value = r.department || "";
     $("#note").value = r.note || "";
     if (r.status === "draft") {

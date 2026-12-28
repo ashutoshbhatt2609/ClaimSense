@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+from contextlib import contextmanager
 from collections import OrderedDict
 
 import numpy as np
@@ -74,6 +75,34 @@ class PrefixedKV:
 
 def _norm(q: str) -> str:
     return " ".join(q.lower().split())
+
+
+class Flights:
+    """One model call for identical questions asked at the same moment; the others wait and read the cached answer."""
+
+    def __init__(self):
+        self._open: dict[str, threading.Event] = {}
+        self._lock = threading.Lock()
+
+    @contextmanager
+    def join(self, key: str | None, timeout: float = 20.0):
+        """Yields True if someone else was already working on `key` (look in the cache again), else False."""
+        if key is None:
+            yield False
+            return
+        with self._lock:
+            leader = self._open.get(key)
+            mine = self._open[key] = threading.Event() if leader is None else leader
+        if leader is not None:
+            leader.wait(timeout)
+            yield True
+            return
+        try:
+            yield False
+        finally:
+            with self._lock:
+                self._open.pop(key, None)
+            mine.set()
 
 
 class SemanticCache:

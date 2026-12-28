@@ -9,6 +9,7 @@ import time
 from dataclasses import dataclass, field
 
 from ..rag.text import est_tokens, sentences, tokens
+from .quota import LLMUnavailable, Quota, QuotaExceeded, retry_after
 
 
 @dataclass
@@ -100,10 +101,6 @@ class MockLLM:
         return LLMResult(answer, cites, model, pt, ot, [{"model": model, "in": pt, "out": ot}])
 
 
-class LLMUnavailable(RuntimeError):
-    """The model could not be used for this turn (busy, failing, or timed out). The pipeline degrades."""
-
-
 class CircuitBreaker:
     """Stops sending traffic to a failing provider for a while, so requests do not pile up behind timeouts.
 
@@ -140,6 +137,41 @@ class CircuitBreaker:
         return "open" if self.failures >= self.threshold else "closed"
 
 
+def post(client, model: str, url: str, body: dict, headers) -> dict:
+    """One model request over a client's pooled connection: waits its turn in the quota, caps how many run at once,
+    and retries outages and dropped connections. `headers` is called for each attempt (tokens can expire)."""
+    import httpx
+
+    if not client.slots.acquire(timeout=10):            # back-pressure: never queue forever behind a slow provider
+        raise LLMUnavailable("too many model calls in flight")
+    try:
+        delay, attempts = 0.8, getattr(client, "max_attempts", 3)
+        for attempt in range(1, attempts + 1):
+            client.quota.take(model)
+            try:
+                r = client.http.post(url, json=body, headers=headers())
+            except httpx.TransportError as e:
+                if attempt == attempts:
+                    raise LLMUnavailable(f"network: {type(e).__name__}") from None
+            else:
+                if r.status_code == 200:
+                    client.quota.ok(model)
+                    return r.json()
+                wait = retry_after(r)
+                if r.status_code == 429 and (attempt == attempts or attempt > 1 or wait is None or wait > 2):
+                    client.quota.over(model, wait)
+                    raise QuotaExceeded(f"{model}: over the provider's quota")
+                if r.status_code not in (429, 500, 502, 503, 504) or attempt == attempts:
+                    raise LLMUnavailable(f"HTTP {r.status_code}")
+                if wait is not None:
+                    delay = min(wait, 8.0)
+            time.sleep(delay + random.uniform(0, delay / 2))
+            delay *= 2
+        raise LLMUnavailable("retries exhausted")
+    finally:
+        client.slots.release()
+
+
 class GeminiLLM:
     """Gemini over REST with a pooled HTTP/1.1 client (connections and TLS sessions are reused), a cap on
     concurrent calls per process, short timeouts, and jittered retries that honour Retry-After."""
@@ -147,7 +179,7 @@ class GeminiLLM:
     name = "gemini"
     URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
-    def __init__(self, api_key: str, max_concurrency: int = 32, timeout: float = 20.0):
+    def __init__(self, api_key: str, max_concurrency: int = 32, timeout: float = 20.0, per_minute: int = 0):
         if not api_key:
             raise ValueError("GEMINI_API_KEY is not set")
         import httpx
@@ -156,6 +188,7 @@ class GeminiLLM:
         self.http = httpx.Client(timeout=httpx.Timeout(timeout, connect=5.0),
                                  limits=httpx.Limits(max_connections=max_concurrency, max_keepalive_connections=max_concurrency))
         self.slots = threading.BoundedSemaphore(max_concurrency)
+        self.quota = Quota(per_minute)
 
     def _url(self, model: str) -> str:
         return self.URL.format(model=model)
@@ -164,37 +197,17 @@ class GeminiLLM:
         return {"x-goog-api-key": self.key}
 
     def _call(self, system: str, user: str, model: str, max_tokens: int = 300) -> dict:
-        import httpx
-
         body = {
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": [{"role": "user", "parts": [{"text": user}]}],
             "generationConfig": {"temperature": 0.1, "maxOutputTokens": max_tokens,
                                  "responseMimeType": "application/json"},
         }
-        if not self.slots.acquire(timeout=10):          # back-pressure: never queue forever behind a slow provider
-            raise LLMUnavailable("too many model calls in flight")
-        try:
-            delay = 0.8
-            for attempt in range(3):
-                try:
-                    r = self.http.post(self._url(model), json=body, headers=self._headers())
-                except httpx.TransportError as e:
-                    if attempt == 2:
-                        raise LLMUnavailable(f"network: {type(e).__name__}") from None
-                else:
-                    if r.status_code == 200:
-                        return r.json()
-                    if r.status_code not in (429, 500, 502, 503, 504) or attempt == 2:
-                        raise LLMUnavailable(f"HTTP {r.status_code}")
-                    retry_after = r.headers.get("retry-after", "")
-                    if retry_after.isdigit():
-                        delay = min(float(retry_after), 8.0)
-                time.sleep(delay + random.uniform(0, delay / 2))
-                delay *= 2
-            raise LLMUnavailable("retries exhausted")
-        finally:
-            self.slots.release()
+        # 2.5 Flash models "think" before answering by default. The answers here are short and taken from the clauses,
+        # so that only adds delay and cost, and uses up the output limit above.
+        if model.startswith("gemini-2.5-flash"):
+            body["generationConfig"]["thinkingConfig"] = {"thinkingBudget": 0}
+        return post(self, model, self._url(model), body, self._headers)
 
     @staticmethod
     def _usage(data: dict, prompt: str, text: str) -> tuple[int, int]:
@@ -233,12 +246,13 @@ class VertexLLM(GeminiLLM):
     URL = ("https://{location}-aiplatform.googleapis.com/v1/projects/{project}/locations/{location}"
            "/publishers/google/models/{model}:generateContent")
 
-    def __init__(self, project: str, location: str, max_concurrency: int = 32, timeout: float = 20.0, identity=None):
+    def __init__(self, project: str, location: str, max_concurrency: int = 32, timeout: float = 20.0, identity=None,
+                 per_minute: int = 0):
         if identity is None:
             from ..storage import GoogleIdentity
 
             identity = GoogleIdentity()
-        super().__init__("vertex", max_concurrency, timeout)
+        super().__init__("vertex", max_concurrency, timeout, per_minute)
         self.project, self.location, self.identity = project, location, identity
 
     def _url(self, model: str) -> str:
@@ -254,9 +268,14 @@ class VertexLLM(GeminiLLM):
 def get_primary(settings):
     """A client for LLM_PROVIDER."""
     if settings.llm_provider == "gemini":
-        return GeminiLLM(settings.gemini_api_key, settings.llm_max_concurrency, settings.llm_timeout)
+        client = GeminiLLM(settings.gemini_api_key, settings.llm_max_concurrency, settings.llm_timeout,
+                           settings.llm_requests_per_minute)
+        if settings.gemini_saver:
+            client.max_attempts = 1
+        return client
     if settings.llm_provider == "vertex":
-        return VertexLLM(settings.vertex_project, settings.vertex_location, settings.llm_max_concurrency, settings.llm_timeout)
+        return VertexLLM(settings.vertex_project, settings.vertex_location, settings.llm_max_concurrency,
+                         settings.llm_timeout, per_minute=settings.llm_requests_per_minute)
     if settings.llm_provider == "selfhosted":
         from .gateway import OpenAICompatLLM
 
@@ -266,19 +285,21 @@ def get_primary(settings):
 
 def get_llm(settings):
     """The primary model client, wrapped in the LLM gateway when a backup provider is configured."""
-    primary = get_primary(settings)
     if not settings.llm_fallback_url:
-        return primary
+        return get_primary(settings)
     from .gateway import LLMGateway, OpenAICompatLLM, Provider
 
     lite = settings.fallback_model_lite
-    providers = [
-        Provider(settings.llm_provider, primary, {"lite": settings.model_lite, "strong": settings.model_strong},
-                 {"lite": settings.price_lite, "strong": settings.price_strong}),
-        Provider(settings.llm_fallback_name,
-                 OpenAICompatLLM(settings.llm_fallback_url, settings.llm_fallback_key, settings.llm_max_concurrency,
-                                 settings.llm_timeout),
-                 {"lite": lite, "strong": settings.fallback_model_strong or lite},
-                 {"lite": settings.price_fallback_lite, "strong": settings.price_fallback_strong}),
-    ]
+    providers = []
+    if not (settings.gemini_saver and not settings.gemini_api_key):
+        providers.append(Provider(settings.llm_provider, get_primary(settings),
+                                  {"lite": settings.model_lite, "strong": settings.model_strong},
+                                  {"lite": settings.price_lite, "strong": settings.price_strong}))
+    backup = OpenAICompatLLM(settings.llm_fallback_url, settings.llm_fallback_key, settings.llm_max_concurrency,
+                             settings.llm_timeout)
+    if settings.gemini_saver:
+        backup.max_attempts = 1
+    providers.append(Provider(settings.llm_fallback_name, backup,
+                              {"lite": lite, "strong": settings.fallback_model_strong or lite},
+                              {"lite": settings.price_fallback_lite, "strong": settings.price_fallback_strong}))
     return LLMGateway(providers, settings.model_strong, settings.llm_hedge_ms)

@@ -85,3 +85,30 @@ def test_no_advice_outside_production():
     s = Settings()
     s.app_env = "development"
     assert s.scale_advice() == []
+
+
+def test_the_free_blueprint_starts_with_everything_on(monkeypatch, tmp_path):
+    """The free image's defaults plus Render's generated secrets make a valid start, with blanks for the optional ones."""
+    import base64
+    import re
+    import secrets
+
+    from claimsense.config import Settings
+    from claimsense.storage import get_master_key
+
+    deploy = ROOT / "addons" / "deploy"
+    web = yaml.safe_load((deploy / "render-free.yaml").read_text(encoding="utf-8"))["services"][0]
+    env = dict(re.findall(r"([A-Z_]+)=(\S+)", " ".join(
+        line for line in (deploy / "Dockerfile").read_text(encoding="utf-8").splitlines() if line.startswith("ENV "))))
+    for e in web["envVars"]:
+        if e.get("generateValue"):
+            env[e["key"]] = base64.b64encode(secrets.token_bytes(32)).decode()
+        elif "fromDatabase" not in e:
+            env[e["key"]] = e.get("value", "")
+    env |= {"GEMINI_API_KEY": "test", "PUBLIC_URL": "https://x.example.com", "DATA_DIR": str(tmp_path)}
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    s = Settings()
+    assert s.validate() == []
+    assert (s.chat_retention_days, s.monthly_ai_budget_inr, s.llm_requests_per_minute) == (90, 500, 0)
+    assert s.audit_signing_key and s.metrics_token and get_master_key(s) is not None

@@ -62,8 +62,9 @@ def test_request_needs_the_google_cookie_and_valid_input(gclient):
     google_in(c, seen)
     assert c.post("/api/access/submit", json={"name": "X", "hr_email": "not-an-email"}).status_code == 422
     assert c.post("/api/access/submit", json={"name": "X", "hr_email": "new.person@gmail.com"}).status_code == 400
+    assert c.post("/api/access/submit", json={"name": "X", "hr_email": "hr@x.com"}).status_code == 422
     # signing in again reuses the same open request instead of making duplicates
-    c.post("/api/access/submit", json={"name": "X", "hr_email": "hr@x.com"})
+    c.post("/api/access/submit", json={"name": "X", "hr_email": "hr.admin@example.com"})
     google_in(c, seen)
     assert c.get("/api/access/me").json()["status"] == "pending"
     hr = admin_of(c)
@@ -73,7 +74,7 @@ def test_request_needs_the_google_cookie_and_valid_input(gclient):
 def test_only_admins_see_or_decide_requests(gclient):
     c, seen = gclient
     google_in(c, seen)
-    c.post("/api/access/submit", json={"name": "X", "hr_email": "hr@x.com"})
+    c.post("/api/access/submit", json={"name": "X", "hr_email": "hr.admin@example.com"})
     from .conftest import EMPLOYEE_PASSWORD
     emp = Api(TestClient(c.app))
     assert emp.login("asha.rao@example.com", EMPLOYEE_PASSWORD).status_code == 200

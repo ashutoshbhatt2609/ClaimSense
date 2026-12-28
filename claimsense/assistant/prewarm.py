@@ -134,6 +134,8 @@ class Prewarmer:
                         stats["stopped"] = f"reached PREWARM_MAX_CALLS ({self.s.prewarm_max_calls})"
                     elif self.assistant.budget is not None and not self.assistant.budget.allows_model():
                         stats["stopped"] = "monthly AI budget used"
+                    elif not self._quota_has_room():
+                        stats["stopped"] = "shutting down" if self._stop.is_set() else "the model quota is used up"
                     if stats["stopped"]:
                         return self._done(stats, t0, actor_email)
                     r = self.assistant.chat(None, q, {"grade": g, "city": city}, Levers(), prewarm=True)
@@ -141,12 +143,23 @@ class Prewarmer:
                     stats["cost_inr"] += r["cost_inr"]["llm"]
                     if r["cache_hit"]:
                         stats["already_cached"] += 1
-                    elif r["type"] != "answer":
+                    elif r["type"] != "answer" or r["model"] == "extractive":
                         stats["not_answered"] += 1
                     else:
                         stats["stored"] += 1
                         stats["rules"] += r["model"] == "rules"
         return self._done(stats, t0, actor_email)
+
+    QUOTA_PATIENCE = 900.0
+
+    def _quota_has_room(self) -> bool:
+        """Employees come first: call only while at least half of this minute's model requests are free."""
+        quota = getattr(self.assistant.llm, "quota", None)
+        deadline = time.monotonic() + self.QUOTA_PATIENCE
+        while quota is not None and not quota.spare():
+            if time.monotonic() >= deadline or self._stop.wait(1.0):
+                return False
+        return True
 
     def _done(self, stats: dict, t0: float, actor_email: str | None) -> dict:
         stats["seconds"] = round(time.perf_counter() - t0, 1)

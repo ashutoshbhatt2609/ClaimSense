@@ -46,6 +46,7 @@ Set both Google values or neither. Only people HR has added (invited or imported
 | `THREADPOOL_SIZE` | `64` | Requests handled at once per process |
 | `DB_POOL_SIZE` / `DB_MAX_OVERFLOW` | `10` / `20` | Postgres connections per process. Keep processes × (pool + overflow) under the database's limit |
 | `LLM_MAX_CONCURRENCY` | `32` | Model calls in flight per process |
+| `LLM_REQUESTS_PER_MINUTE` | `0` (not paced) | Your Gemini quota per model, divided by the number of processes. Calls are then spaced to stay inside it, and cache warming uses at most half. Find your quota in Google AI Studio → Rate limits |
 | `LLM_TIMEOUT_SECONDS` | `20` | After this, the answer quotes the policy clause instead |
 | `FORWARDED_ALLOW_IPS` | Render: `*` | Trust the platform proxy's client IP (rate limits and audit log) |
 
@@ -66,7 +67,7 @@ Set both Google values or neither. Only people HR has added (invited or imported
 | `FALLBACK_MODEL_LITE` / `FALLBACK_MODEL_STRONG` | empty | The backup's model for simple and hard questions (strong defaults to lite). Required when `LLM_FALLBACK_URL` is set |
 | `PRICE_FALLBACK_LITE_IN/_OUT`, `PRICE_FALLBACK_STRONG_IN/_OUT` | `0.15` / `0.60` | Backup prices in USD per 1M tokens, so answers it writes are costed exactly |
 | `LLM_HEDGE_MS` | `0` | If set (e.g. `2500`), a request the primary hasn't answered within this many ms is also sent to the backup and the first good reply wins. Costs a little more; cuts slow answers |
-| `CHAT_RETENTION_DAYS` | `0` | Delete chats with no activity for this many days (e.g. `90`) and anonymise their cost-log rows; checked at start and every 6 hours. `0` = keep until the employee or HR deletes them. Employees can always download or delete their own data from the account menu |
+| `CHAT_RETENTION_DAYS` | `0` (free Render image and production Blueprint: `90`) | Delete chats with no activity for this many days (e.g. `90`) and anonymise their cost-log rows; checked at start and every 6 hours. `0` = keep until the employee or HR deletes them. Employees can always download or delete their own data from the account menu |
 | `METRICS_TOKEN` | empty | Turns on `/metrics` (Prometheus format) for scrapers that send `Authorization: Bearer <token>`. At least 24 random characters; set it yourself. Empty = `/metrics` is off in production (open in development) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_SERVICE_NAME` | empty / `claimsense` | Send request traces to an OpenTelemetry collector (Grafana Cloud, Honeycomb, Jaeger…). Needs `pip install opentelemetry-sdk opentelemetry-exporter-otlp opentelemetry-instrumentation-fastapi`; other `OTEL_*` variables (headers for an API key) are read by the exporter |
 | `SENTRY_DSN` / `SENTRY_TRACES_SAMPLE_RATE` | empty / `0` | Report unhandled errors to Sentry (needs `pip install sentry-sdk`). Request bodies, cookies, headers, query strings and user details are never sent |
@@ -100,7 +101,7 @@ Not settable per company: model, prices and email domain of the main company. Go
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `MONTHLY_AI_BUDGET_INR` | `0` (no limit) | HR is warned at 80%. At 100%, employees get cached answers, limits and quoted clauses until the next month. The total is re-read every 30 seconds, so it can overshoot slightly |
+| `MONTHLY_AI_BUDGET_INR` | `0` (no limit; free Render image: `500`) | HR is warned at 80%. At 100%, employees get cached answers, limits and quoted clauses until the next month. The total is re-read every 30 seconds, so it can overshoot slightly |
 | `COMPANY_CHAT_PER_MINUTE` | `0` (no limit) | Messages per minute for the whole company |
 
 **Where the model runs**

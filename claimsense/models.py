@@ -412,3 +412,28 @@ class AccessRequest(Base):
     decided_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     decision_note: Mapped[str | None] = mapped_column(String(300), nullable=True)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+class ExpenseBill(Base):
+    __tablename__ = "expense_bills"
+    __table_args__ = (Index("unique_employee_receipt", "user_id", "digest", unique=True),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    employee: Mapped[str] = mapped_column(String(254))
+    team: Mapped[str] = mapped_column(String(80))
+    spent_on: Mapped[str] = mapped_column(String(10), index=True)
+    category: Mapped[str] = mapped_column(String(80))
+    paise: Mapped[int] = mapped_column(Integer)
+    check: Mapped[str] = mapped_column(Text)
+    version: Mapped[str] = mapped_column(String(80))
+    digest: Mapped[str] = mapped_column(String(64))
+    mime: Mapped[str] = mapped_column(String(32))
+    receipt: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    status: Mapped[str] = mapped_column(String(12), default="pending")
+    reviewer: Mapped[str | None] = mapped_column(String(254))
+
+
+class TeamAllowance(Base):
+    __tablename__ = "team_allowances"
+    month: Mapped[str] = mapped_column(String(7), primary_key=True)
+    team: Mapped[str] = mapped_column(String(80), primary_key=True)
+    paise: Mapped[int] = mapped_column(Integer)

@@ -1,5 +1,7 @@
 # Deploying ClaimSense
 
+**Already deployed? See [SETUP.md](SETUP.md) for what is on and what you still have to set.**
+
 There are two routes:
 
 - **[Free deployment](#free-deployment-demo-and-pitch)**: ₹0 a month, for demos, judging and the pitch. Free Render web service, free Render Postgres, free Gemini API key.
@@ -73,6 +75,8 @@ git push -u origin main
 | `LLM_PROVIDER` | `gemini` |
 | `GEMINI_API_KEY` | your key from AI Studio |
 | `SEED_SAMPLE_POLICIES` | `1` (loads the sample policies) |
+| `AUDIT_SIGNING_KEY`, `DATA_ENCRYPTION_KEY`, `METRICS_TOKEN` | recommended: a different random value for each (the command is in [SETUP.md](SETUP.md)). The Blueprint generates them |
+| `LLM_REQUESTS_PER_MINUTE` | recommended: your Gemini requests-per-minute limit |
 | `SIE_URL`, `SIE_API_KEY` | optional, see step 4b. Leave out to use the built-in search |
 
 5. Click **Create Web Service**. The first build takes a few minutes. The service address looks like `https://claimsense-xxxx.onrender.com`.
@@ -306,6 +310,6 @@ For customers who allow no outside AI service. Needs a Linux server with an NVID
 - [ ] Database backups turned on (automatic on paid Render Postgres)
 - [ ] Uptime monitor on `/ready`, and `/metrics` scraped with `METRICS_TOKEN`
 - [ ] `python -m claimsense check --live` shows no problems, and the production advice is either acted on or understood
-- [ ] `AUDIT_SIGNING_KEY` set, and a copy kept outside the server
+- [ ] `AUDIT_SIGNING_KEY` and `DATA_ENCRYPTION_KEY` set, and a copy of both kept outside the server
 - [ ] The open items in [COMPLIANCE.md](COMPLIANCE.md) read by whoever is responsible for privacy
 - [ ] `CHAT_RETENTION_DAYS` agreed with HR and legal (the Blueprint sets 90)

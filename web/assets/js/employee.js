@@ -1,8 +1,9 @@
+import { mountClaims } from "./claims.js";
 import { api, ava, boot, changePassword, clear, h, limitText, loader, longDate, logo, modal, signOut, svg, toast, when, $ } from "./core.js";
 import { askHr, countPill, mountAnnouncements, mountCommunity, watchSummary } from "./community.js";
 
 const state = { user: null, conv: null, home: null, busy: false, view: null, community: null, summary: null };
-const VIEWS = [["assistant", "Assistant", "bot"], ["news", "Announcements", "megaphone"], ["community", "Community", "hash"]];
+const VIEWS = [["assistant", "Assistant", "bot"], ["claims", "Claims", "doc"], ["news", "Announcements", "megaphone"], ["community", "Community", "hash"]];
 const log = $("#log"), input = $("#q");
 
 function setupChrome() {
@@ -96,7 +97,7 @@ async function openConversation(id) {
   let question = "";
   for (const m of conv.messages) {
     if (m.role === "user") { addUser(m.content, m.redacted); question = m.content; }
-    else addBot({ answer: m.content, type: m.type, citations: m.citations, message_id: m.id, feedback: m.feedback, question });
+    else addBot({ answer: m.content, type: m.type, citations: m.citations, policy_excerpt: m.policy_excerpt, message_id: m.id, feedback: m.feedback, question });
   }
   loadConversations();
   input.focus();
@@ -152,6 +153,7 @@ function askHrButton(r) {
 
 function addBot(r, { typeOut = false } = {}) {
   const meta = h("div", { class: "meta" });
+  if (r.policy_excerpt) meta.append(h("span", { class: "small muted" }, "From the policy text"));
   for (const c of r.citations || []) {
     meta.append(h("button", { class: "cite", title: `${c.title}${c.document ? " · " + c.document : ""}`, onclick: () => showClause(c.id) },
       svg("quote"), `${c.id} · ${c.title}`));
@@ -160,16 +162,17 @@ function addBot(r, { typeOut = false } = {}) {
     const fb = h("span", { class: "fb" });
     const mk = (val, icon, label) => h("button", { class: r.feedback === (val ? 1 : -1) ? "on" : "", "aria-label": label, title: label,
       onclick: async (e) => {
+        const button = e.currentTarget;
         await api.post(`/api/messages/${r.message_id}/feedback`, { helpful: val });
         fb.querySelectorAll("button").forEach((b) => b.classList.remove("on"));
-        e.currentTarget.classList.add("on");
+        button.classList.add("on");
         toast("Thanks for the feedback");
         if (!val && !meta.querySelector(".ask-hr")) meta.append(askHrButton(r));   // not helpful: offer a human
       } }, svg(icon));
     fb.append(mk(true, "up", "Helpful"), mk(false, "thumbdown", "Not helpful"));
     meta.append(fb);
   }
-  if (r.message_id && (r.type === "refuse" || r.type === "fallback")) meta.append(askHrButton(r));
+  if (r.message_id && (r.policy_excerpt || r.feedback === -1 || r.type === "refuse" || r.type === "fallback")) meta.append(askHrButton(r));
   const bubble = h("div", { class: "bubble" }, typeOut ? "" : r.answer);
   log.append(h("div", { class: `msg bot ${r.type || "answer"}` }, bubble, meta));
   log.scrollTop = log.scrollHeight;
@@ -290,11 +293,35 @@ async function renderPanel() {
       h("div", {}, h("span", {}, "Employee code"), h("b", {}, u.employee_code || "–"))),
     !u.grade || !u.city ? h("div", { class: "alert warn" }, "Your grade or city is missing, so the assistant may ask for it. Ask HR to update your record.") : null));
   const ent = await api.get("/api/entitlements");
+  const results = h("div", { class: "stack", "aria-live": "polite" });
+  if (u.grade && ent.destinations?.length) {
+    const select = h("select", { class: "input", id: "trip-destination" },
+      h("option", { value: "" }, u.city ? `My profile · ${u.city}` : "My profile"),
+      ent.destinations.map(city => h("option", { value: city }, city)));
+    let revision = 0;
+    select.addEventListener("change", async () => {
+      const current = ++revision;
+      clear(results).append(h("p", { class: "small muted" }, "Loading limits…"));
+      try {
+        const path = select.value ? `/api/entitlements?destination=${encodeURIComponent(select.value)}` : "/api/entitlements";
+        const data = await api.get(path);
+        if (current === revision) renderLimits(results, data, Boolean(select.value));
+      } catch (e) {
+        if (current === revision) clear(results).append(h("p", { class: "alert warn" }, e.message));
+      }
+    });
+    panel.append(h("div", { class: "card field" }, h("label", { for: "trip-destination" }, "Preview limits by destination"), select));
+  }
+  panel.append(results);
+  renderLimits(results, ent, false);
+}
+
+function renderLimits(results, ent, preview) {
   clear($("#kb-badge")).append(h("span", { class: "badge ok", title: "Published policy version" }, `Policy version ${ent.kb_version}`));
   const box = h("div", { class: "card stack", style: { gap: "10px" } },
-    h("div", { class: "row" }, h("h3", {}, "Your entitlements"), h("span", { class: "spacer" }),
+    h("div", { class: "row" }, h("h3", {}, preview ? `Limits in ${ent.city}` : "Your entitlements"), h("span", { class: "spacer" }),
       h("span", { class: "badge accent plain" }, `${ent.groups.reduce((n, g) => n + g.items.filter((i) => i.eligible).length, 0)} limits`)),
-    h("p", { class: "small muted" }, "Limits that apply to you, read from the published policies. Select one to see the clause."));
+    h("p", { class: "small muted" }, preview ? `Grade ${ent.grade} · ${ent.tier}. Select a limit to see the policy clause.` : "Limits that apply to you, read from the published policies. Select one to see the clause."));
   if (!ent.groups.length) box.append(h("div", { class: "empty" }, "No limits found for your profile yet."));
   for (const g of ent.groups) {
     box.append(h("div", { class: "ent-group" }, h("div", {}, g.label),
@@ -304,11 +331,11 @@ async function renderPanel() {
         h("span", { class: "what" }, it.eligible ? [it.title, it.tier ? ` · ${it.tier}` : ""].join("") : "Not available at your grade"),
         h("span", { class: "mono muted" }, it.clause)))));
   }
-  panel.append(box);
+  clear(results).append(box);
 }
 
 // ---------------------------------------------------------------- sections: assistant, announcements, community
-const viewFromHash = () => ({ "#news": "news", "#community": "community" })[location.hash] || "assistant";
+const viewFromHash = () => ({ "#claims": "claims", "#news": "news", "#community": "community" })[location.hash] || "assistant";
 
 function go(id) {
   if (id === "assistant") {
@@ -326,13 +353,16 @@ async function showView(id, force = false) {
     b.setAttribute("aria-current", b.dataset.view === id ? "page" : "false");
   });
   $("#workspace").classList.toggle("hidden", id !== "assistant");
+  $("#view-claims").classList.toggle("hidden", id !== "claims");
   $("#view-news").classList.toggle("hidden", id !== "news");
   $("#view-community").classList.toggle("hidden", id !== "community");
   $("#toggle-panel").classList.toggle("hidden", id !== "assistant");
-  $("#toggle-convs").classList.toggle("hidden", id === "news");
+  $("#toggle-convs").classList.toggle("hidden", id === "news" || id === "claims");
   document.querySelectorAll(".workspace").forEach((w) => w.classList.remove("show-convs", "show-panel"));
   const refresh = () => state.summary?.refresh();
-  if (id === "news") {
+  if (id === "claims") {
+    await mountClaims($("#view-claims"), state.user);
+  } else if (id === "news") {
     const box = clear($("#view-news"));
     box.append(loader());
     try { await mountAnnouncements(box, { onChange: refresh }); }

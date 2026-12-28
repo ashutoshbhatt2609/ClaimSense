@@ -23,7 +23,7 @@ SYNONYMS = {
     "rapido": "cab", "hotels": "hotel", "accommodation": "hotel", "lodging": "hotel", "food": "meal",
     "flights": "flight", "fly": "flight", "airfare": "flight", "plane": "flight", "airline": "flight", "airlines": "flight",
     "longer": "long", "used": "use", "using": "use", "twice": "time", "documents": "document", "docs": "document", "paperwork": "document", "reimburse": "reimbursed", "refund": "reimbursed",
-    "wifi": "internet", "broadband": "internet", "petrol": "mileage", "bike": "two", "scooter": "two",
+    "wifi": "internet", "broadband": "internet", "petrol": "mileage", "bike": "two",
     "bangalore": "bengaluru", "max": "cap", "maximum": "cap", "limit": "cap", "daily": "day",
     "beer": "alcohol", "wine": "alcohol", "liquor": "alcohol", "drinks": "alcohol", "dinner": "meal",
     "lunch": "meal", "submit": "submitted", "submission": "submitted", "late": "deadline", "medical": "health", "checkup": "check", "salary": "salary",
@@ -53,6 +53,30 @@ def tokens(text: str, keep_stop: bool = False) -> list[str]:
         t = SYNONYMS.get(t, t)
         out.append(stem(t))
     return out
+
+
+# Translate employee vocabulary only for retrieval. Preserve the original wording
+# for conversation history, cache identity, grounding and the model prompt.
+_SEARCH_PHRASES = [
+    (r"\b(?:most|maximum) (?:i|we) can spend\b", "spending cap"),
+    (r"\bkilomet(?:re|er)s?\b", "km"),
+    (r"\broom\b(?=.{0,35}\b(?:night|nightly|overnight)\b)", "hotel room"),
+    (r"\b(?:accommodation|lodging|hotel) allowance\b", "hotel cap"),
+    (r"\b(?:photo(?:graph)?|picture|scan)\s+of\s+(?:(?:a|the|my|our)\s+)?(?:bill|invoice|receipt)\b", "photo of receipt"),
+    (r"\b(?:online|training) courses?\b", "learning courses"),
+    (r"\byearly\b", "per year"),
+    (r"\b(?:work(?:ing)? remotely|remote work(?:ing)?)\b", "work from home"),
+]
+_SEARCH_PATTERNS = [(re.compile(pattern, re.I), replacement) for pattern, replacement in _SEARCH_PHRASES]
+
+
+def search_wording(text: str) -> str:
+    # A scooter can also be the subject of a parking or equipment question.
+    if re.search(r"\b(?:km|kilomet(?:re|er)s?|mileage|rode|riding)\b", text, re.I):
+        text = re.sub(r"\b(?:scooter|motorbike|motorcycle)s?\b", "two-wheeler", text, flags=re.I)
+    for pattern, replacement in _SEARCH_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text
 
 
 def sentences(text: str) -> list[str]:

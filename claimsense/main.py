@@ -19,7 +19,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError, TimeoutError as PoolTimeout
 
 from . import __version__
-from .api import access, admin, auth, community, employee, google, oidc, reviews, scim
+from .api import bills, access, admin, auth, community, employee, google, oidc, reviews, scim
 from .api.deps import services, session_from_cookie
 from .config import Settings, load_dotenv
 from .observability import setup_sentry, setup_tracing
@@ -127,6 +127,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(scim.router)
     app.include_router(access.public)
     app.include_router(access.admin)
+    app.include_router(bills.router)
     app.include_router(employee.router)
     app.include_router(admin.router)
     app.include_router(reviews.router)
@@ -159,6 +160,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/activate", include_in_schema=False, dependencies=[Depends(services)])
     def activate_page():
         return page("activate.html")
+
+    @app.get("/bills", include_in_schema=False)
+    def bills_page(request: Request):
+        role, _ = signed_in(request)
+        return page("bills.html") if role else RedirectResponse("/login?next=/bills", status_code=303)
 
     @app.get("/app", include_in_schema=False)
     def employee_page(request: Request):
