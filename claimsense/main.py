@@ -151,6 +151,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return page("landing.html")
         return RedirectResponse("/admin" if role == "admin" else "/app", status_code=303)
 
+    @app.get("/welcome", include_in_schema=False, dependencies=[Depends(services)])
+    def welcome_page():
+        return page("landing.html")
+
     @app.get("/login", include_in_schema=False, dependencies=[Depends(services)])   # 404 for an unknown address
     def login_page():
         return page("login.html")

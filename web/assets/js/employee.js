@@ -318,7 +318,7 @@ async function renderPanel() {
 
 function renderLimits(results, ent, preview) {
   clear($("#kb-badge")).append(h("span", { class: "badge ok", title: "Published policy version" }, `Policy version ${ent.kb_version}`));
-  const box = h("div", { class: "card stack", style: { gap: "10px" } },
+  const box = h("div", { class: "card stack limits-card", style: { gap: "10px" } },
     h("div", { class: "row" }, h("h3", {}, preview ? `Limits in ${ent.city}` : "Your entitlements"), h("span", { class: "spacer" }),
       h("span", { class: "badge accent plain" }, `${ent.groups.reduce((n, g) => n + g.items.filter((i) => i.eligible).length, 0)} limits`)),
     h("p", { class: "small muted" }, preview ? `Grade ${ent.grade} · ${ent.tier}. Select a limit to see the policy clause.` : "Limits that apply to you, read from the published policies. Select one to see the clause."));

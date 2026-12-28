@@ -572,3 +572,19 @@ pre.json { margin: 0; font-family: var(--mono); font-size: 11.5px; white-space: 
   .cm-msg { padding-right: 34px; }
   .ann { padding: 16px; }
 }
+
+/* Keep the policy list and navigation in one scroll area on shorter displays. */
+.side-scroll { display: contents; }
+@media (min-width: 901px) {
+  .side-scroll { display: block; flex: 1; min-height: 0; overflow-y: auto; }
+  .side-section { overflow: visible; }
+  .side-section a span { white-space: normal; overflow-wrap: anywhere; }
+  .side-section a svg { flex: none; }
+  .side-foot { flex: none; border-top: 1px solid var(--line-2); }
+}
+.limits-card { padding: 16px; min-width: 0; }
+.limits-card .row { flex-wrap: wrap; }
+.limits-card .ent-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 3px 8px; }
+.limits-card .amt { white-space: normal; overflow-wrap: anywhere; }
+.limits-card .mono { grid-column: 2; grid-row: 1; }
+.limits-card .what { grid-column: 1 / -1; }
