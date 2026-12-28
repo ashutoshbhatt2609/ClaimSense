@@ -123,7 +123,7 @@ def _start_turn(body: ChatIn, request: Request, user: User, s: Session) -> tuple
 
 
 def _run_turn(svc, user: User, conversation_id: str | None, text: str, removed: list[str], s: Session,
-              progress=None) -> dict:
+              progress=None, on_clause=None) -> dict:
     """Answer one masked message, store both sides of it, and return the reply."""
     conv = s.get(Conversation, conversation_id) if conversation_id else None
     if conv is None:
@@ -134,7 +134,7 @@ def _run_turn(svc, user: User, conversation_id: str | None, text: str, removed: 
     # scarce resource under load). Everything this turn writes is committed together at the end, in one transaction.
     s.commit()
     result = svc.assistant.chat(conv.id, text, {"grade": grade, "city": city}, levers, run="live",
-                                user_id=uid, db=s, progress=progress)
+                                user_id=uid, db=s, progress=progress, on_clause=on_clause)
     s.add(conv)
     s.add(Message(conversation_id=conv.id, role="user", content=text, meta={"redacted": removed}))
     reply = Message(conversation_id=conv.id, role="assistant", content=result["answer"],
@@ -165,7 +165,8 @@ def _sse(event: str, data: dict) -> str:
 @router.post("/chat/stream")
 def chat_stream(body: ChatIn, request: Request, user: User = Depends(current_user), s: Session = Depends(get_db)):
     """The same turn as /chat, as server-sent events: `stage` events while it works ("searching", "writing",
-    "checking"), then one `answer` event with the reply (or `error`).
+    "checking"), a `clause` event with the policy text found, if a model has to write the answer, then one `answer`
+    event with the reply (or `error`).
 
     Model text is not streamed word by word on purpose: every answer must pass the grounding check (cited clause,
     no number that is not in it) before anyone sees it. Progress is shown at once instead, and the page types out
@@ -180,7 +181,8 @@ def chat_stream(body: ChatIn, request: Request, user: User = Depends(current_use
         try:
             with svc.db.session() as own:                     # the request's session closes before streaming
                 result = _run_turn(svc, own.get(User, uid), conversation_id, text, removed, own,
-                                   progress=lambda stage: events.put(("stage", {"stage": stage})))
+                                   progress=lambda stage: events.put(("stage", {"stage": stage})),
+                                   on_clause=lambda clause: events.put(("clause", clause)))
             events.put(("answer", result))
         except Exception:  # noqa: BLE001
             log.exception("Streaming chat turn failed")

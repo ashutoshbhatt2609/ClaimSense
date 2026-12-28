@@ -6,7 +6,8 @@ from openpyxl import load_workbook
 
 def test_receipt_to_monthly_report(employee_api, admin_api):
     emp, hr = employee_api, admin_api
-    fields = {"spent_on": "2025-02-12", "amount": "3700.25", "category": "hotel", "city": "Mumbai"}
+    fields = {"spent_on": "2025-02-12", "amount": "3700.25", "category": "hotel", "city": "Mumbai",
+              "late_reason": "Invoice arrived late"}
     file = {"receipt": ("invoice.pdf", b"%PDF-example", "application/pdf")}
     before_submission = datetime.now(timezone.utc)
     bill = emp.post("/api/bills", data=fields, files=file)

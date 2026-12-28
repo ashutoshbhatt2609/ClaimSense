@@ -432,6 +432,23 @@ class ExpenseBill(Base):
     receipt: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
     status: Mapped[str] = mapped_column(String(12), default="pending")
     reviewer: Mapped[str | None] = mapped_column(String(254))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    nights: Mapped[int | None] = mapped_column(Integer)
+    vendor: Mapped[str | None] = mapped_column(String(120))
+    late_reason: Mapped[str | None] = mapped_column(Text)                     # set = sent after the deadline
+    declaration: Mapped[str | None] = mapped_column(Text)                     # set = lost receipt, no file
+
+
+class SavedAnswer(Base):
+    """The answer cache on disk, so a restart does not empty it (only used with CACHE_BACKEND=memory). The question
+    itself is not kept, only its hash: chat text must not outlive a chat the employee deletes."""
+    __tablename__ = "saved_answers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    scope: Mapped[str] = mapped_column(String(255), index=True)
+    digest: Mapped[str] = mapped_column(String(64))
+    embedder: Mapped[str] = mapped_column(String(40))
+    entry: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
 class TeamAllowance(Base):

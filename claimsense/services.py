@@ -20,13 +20,13 @@ from .jobs import JobQueue
 from .pii import Redactor
 from .privacy import apply_retention
 from .assistant.pipeline import Assistant
-from .assistant.state import PrefixedKV, get_kv
+from .assistant.state import PrefixedKV, SemanticCache, get_kv
 from .community import seed_channels
 from .config import Settings
 from .costs import Ledger
 from .db import Database, utcnow
 from .kb.knowledge import KnowledgeBase
-from .models import AuthSession, ConversationState, OAuthState, User
+from .models import AuthSession, ConversationState, OAuthState, SavedAnswer, User
 from .rag.embed import get_embedder
 from .rag.retrieval import get_reranker
 from .storage import BlobStore
@@ -119,6 +119,9 @@ class Services:
             # (Run `python -m claimsense init` before starting several workers to avoid this entirely.)
             log.warning("First-start setup skipped in this worker: %s", e.__class__.__name__)
         self.kb.refresh(force=True)
+        restored = self.assistant.cache.restore(self.kb.current().version)
+        if restored:
+            log.info("Put back %d saved answers", restored)
         self.housekeeping()
         threading.Thread(target=self._housekeeping_loop, name="housekeeping", daemon=True).start()
         self.jobs.start()
@@ -134,6 +137,7 @@ class Services:
                 now = utcnow()
                 s.execute(delete(AuthSession).where(AuthSession.expires_at < now - timedelta(days=1)))
                 s.execute(delete(OAuthState).where(OAuthState.expires_at < now))
+                s.execute(delete(SavedAnswer).where(SavedAnswer.created_at < now - timedelta(days=SemanticCache.KEEP_DAYS)))
                 s.execute(delete(ConversationState).where(ConversationState.updated_at < now - timedelta(days=30)))
                 kept = apply_retention(s, self.settings.chat_retention_days)
             if kept["conversations_deleted"] or kept["turns_anonymised"]:

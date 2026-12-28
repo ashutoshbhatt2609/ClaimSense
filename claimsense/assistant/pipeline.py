@@ -47,7 +47,8 @@ WELCOME = ("Hello! I can help you check your company’s HR policies. "
 class Assistant:
     def __init__(self, settings: Settings, kb: KnowledgeBase, ledger: Ledger, llm, kv):
         self.s, self.kb, self.ledger, self.llm = settings, kb, ledger, llm
-        self.cache = SemanticCache(kv, settings.cache_threshold)
+        self.cache = SemanticCache(kv, settings.cache_threshold, embedder=getattr(kb.embedder, "name", ""),
+                                   db=ledger.db if settings.cache_backend == "memory" else None)
         self.sessions = Sessions(ledger.db)
         self.breaker = CircuitBreaker()
         self.flights = Flights()
@@ -58,10 +59,11 @@ class Assistant:
 
     def chat(self, conv_id: str | None, message: str, profile: dict | None = None,
              levers: Levers = Levers(), run: str = "live", user_id: int | None = None, db=None,
-             prewarm: bool = False, progress=None) -> dict:
+             prewarm: bool = False, progress=None, on_clause=None) -> dict:
         """One turn. `prewarm=True` (cache warmer): fill the live cache, log the cost under run "prewarm",
         and keep no conversation memory. `progress(stage)` is called as the turn moves on ("searching",
-        "writing", "checking"), so the chat can show where it is while the employee waits."""
+        "writing", "checking"), so the chat can show where it is while the employee waits. `on_clause(clause)` gets
+        the best matching policy clause just before a model is called: something true to read in the meantime."""
         step = progress or (lambda _stage: None)
         t0 = time.perf_counter()
         shown = message                       # what the cost log shows HR, masks included ("[phone removed]")
@@ -153,7 +155,7 @@ class Assistant:
                 text, cid, why = ruled
                 if grounding.check(text, [cid], hits, params)[0]:
                     if levers.cache:
-                        self._cache_store(scope, qvec, full_q, {"answer": text, "citations": [cid]})
+                        self._cache_store(scope, qvec, full_q, {"answer": text, "citations": [cid]}, db)
                     return self._finish(ctx, full_q, "answer", text, [cid], "rules", why, grounded=True, hits=hits,
                                         root=question if not followup else None, used={"grade": grade, "tier": tier})
 
@@ -165,6 +167,8 @@ class Assistant:
         system, user = prompts.build(full_q, hits, {**prof, "grade": grade, "city": city}, tier, state,
                                      levers.trimming, params)
         gen = dict(question=focus, hits=hits, grade=grade, tier=tier, params=params)
+        if on_clause:
+            on_clause(self._best_clause(gen, snap))
         step("writing")
         trial = conv_id if run == "live" and not prewarm else None     # candidate models see live conversations only
         with self.flights.join(f"{scope}|{_norm(full_q)}" if levers.cache else None) as answered:
@@ -196,7 +200,7 @@ class Assistant:
                 self.rollout.shadow(system, user, model, gen, res.citations)
             # A quoted clause is a stand-in while the model is unavailable: do not keep serving it after recovery.
             if levers.cache and model != "extractive":
-                self._cache_store(scope, qvec, full_q, {"answer": res.answer, "citations": res.citations})
+                self._cache_store(scope, qvec, full_q, {"answer": res.answer, "citations": res.citations}, db)
             return self._finish(ctx, full_q, "answer", res.answer, res.citations, model, reason, grounded=True,
                                 hits=hits, root=question if not followup else None, used={"grade": grade, "tier": tier})
 
@@ -209,9 +213,15 @@ class Assistant:
             log.warning("Semantic cache unavailable (%s); treating as a miss", type(e).__name__)
             return None, 0.0
 
-    def _cache_store(self, scope, qvec, question, payload):
+    def _best_clause(self, gen, snap) -> dict:
+        """The published clause that fits the question best, picked by the same free matcher that quotes clauses when
+        no model is available. It is shown as policy text, not as the answer."""
+        c = snap.by_id[self.extractive.generate("", "", "extractive", **gen).citations[0]]
+        return {"id": c.id, "title": c.title, "document": c.document_title, "text": c.body}
+
+    def _cache_store(self, scope, qvec, question, payload, db=None):
         try:
-            self.cache.store(scope, qvec, question, payload)
+            self.cache.store(scope, qvec, question, payload, db)
         except Exception as e:  # noqa: BLE001
             log.warning("Semantic cache unavailable (%s); answer not cached", type(e).__name__)
 

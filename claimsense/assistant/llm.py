@@ -1,6 +1,7 @@
 """LLM clients. Gemini over plain REST (no SDK needed). MockLLM is an offline, extractive stand-in for dev and CI."""
 from __future__ import annotations
 
+import base64
 import json
 import random
 import re
@@ -196,10 +197,10 @@ class GeminiLLM:
     def _headers(self) -> dict:
         return {"x-goog-api-key": self.key}
 
-    def _call(self, system: str, user: str, model: str, max_tokens: int = 300) -> dict:
+    def _call(self, system: str, user: str, model: str, max_tokens: int = 300, file: dict | None = None) -> dict:
         body = {
             "systemInstruction": {"parts": [{"text": system}]},
-            "contents": [{"role": "user", "parts": [{"text": user}]}],
+            "contents": [{"role": "user", "parts": [*([{"inlineData": file}] if file else []), {"text": user}]}],
             "generationConfig": {"temperature": 0.1, "maxOutputTokens": max_tokens,
                                  "responseMimeType": "application/json"},
         }
@@ -236,6 +237,17 @@ class GeminiLLM:
         text = data["candidates"][0]["content"]["parts"][0].get("text", "")
         pt, ot = self._usage(data, system + user, text)
         return text, pt, ot
+
+
+    def read_file(self, system: str, user: str, model: str, data: bytes, mime: str) -> tuple[str, int, int]:
+        """Raw JSON completion about one image or PDF (receipt reading)."""
+        file = {"mimeType": mime, "data": base64.b64encode(data).decode()}
+        reply = self._call(system, user, model, file=file)
+        try:
+            text = reply["candidates"][0]["content"]["parts"][0].get("text", "")
+        except (KeyError, IndexError):
+            raise LLMUnavailable("empty or blocked response") from None
+        return text, *self._usage(reply, system + user, text)
 
 
 class VertexLLM(GeminiLLM):

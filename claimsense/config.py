@@ -163,6 +163,13 @@ class Settings:
     db_max_overflow: int = field(default_factory=lambda: int(_f("DB_MAX_OVERFLOW", 20)))
     kb_refresh_seconds: float = field(default_factory=lambda: _f("KB_REFRESH_SECONDS", 5))
 
+    # ---- Claims (claimsense/claims.py). The defaults are the sample policy's rules: EXP-1.1 and EXP-1.3 ----
+    claim_deadline_days: int = field(default_factory=lambda: int(_f("CLAIM_DEADLINE_DAYS", 30)))
+    declaration_max_inr: float = field(default_factory=lambda: _f("DECLARATION_MAX_INR", 1000))
+    declarations_per_quarter: int = field(default_factory=lambda: int(_f("DECLARATIONS_PER_QUARTER", 2)))
+    # Let employees fill the claim form from a receipt photo. The file goes to Gemini, so it is off until switched on.
+    receipt_reading: bool = field(default_factory=lambda: _b("RECEIPT_READING", False))
+
     # ---- Quality thresholds ----
     cache_threshold: float = field(default_factory=lambda: _f("CACHE_THRESHOLD", 0.86))
     refuse_below: float = field(default_factory=lambda: _f("REFUSE_BELOW", 0.34))
@@ -311,6 +318,8 @@ class Settings:
                 out.append(f"SOVEREIGN=1: {name} must be a private address")
         if self.llm_provider not in ("selfhosted", "mock"):
             out.append("SOVEREIGN=1: LLM_PROVIDER must be selfhosted")
+        if self.receipt_reading:
+            out.append("SOVEREIGN=1: RECEIPT_READING must be off (it sends receipts to Gemini)")
         if self.sentry_dsn:
             out.append("SOVEREIGN=1: SENTRY_DSN must be empty")
         if self.google_enabled:

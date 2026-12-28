@@ -46,8 +46,10 @@ def test_semantic_cache_exact_and_near_hits():
     cache.store(scope, _unit([1, 0, 0]), "Can I claim a cab?", {"answer": "yes", "citations": ["X"]})
     hit, sim = cache.lookup(scope, _unit([0, 1, 0]), "  can I CLAIM a cab? ")      # exact text, any vector
     assert hit["p"]["answer"] == "yes" and sim == 1.0
-    hit, _ = cache.lookup(scope, _unit([1, 0.05, 0]), "different words")            # near-duplicate vector
+    hit, _ = cache.lookup(scope, _unit([1, 0.05, 0]), "Please, can I claim cab")    # same question, other filler
     assert hit is not None
+    hit, _ = cache.lookup(scope, _unit([1, 0, 0]), "Can I claim a bus?")            # similar vector, other question
+    assert hit is None
     hit, _ = cache.lookup(scope, _unit([0, 0, 1]), "unrelated")
     assert hit is None
     assert cache.lookup("cache:v1:L3:tier1", _unit([1, 0, 0]), "Can I claim a cab?")[0] is None   # other scope
@@ -58,9 +60,9 @@ def test_semantic_cache_syncs_new_entries_between_processes():
     p1, p2 = SemanticCache(kv, 0.9), SemanticCache(kv, 0.9)
     scope = "cache:v1:-:-"
     p1.store(scope, _unit([1, 0, 0]), "q1", {"answer": "a1", "citations": []})
-    assert p2.lookup(scope, _unit([1, 0, 0]))[0]["p"]["answer"] == "a1"
+    assert p2.lookup(scope, _unit([1, 0, 0]), "the q1")[0]["p"]["answer"] == "a1"
     p1.store(scope, _unit([0, 1, 0]), "q2", {"answer": "a2", "citations": []})
-    assert p2.lookup(scope, _unit([0, 1, 0]))[0]["p"]["answer"] == "a2"     # picked up incrementally
+    assert p2.lookup(scope, _unit([0, 1, 0]), "the q2")[0]["p"]["answer"] == "a2"     # picked up incrementally
     assert len(p2._mirror[scope]["payloads"]) == 2
 
 
