@@ -7,9 +7,7 @@ amount.addEventListener("input", () => {
   const value = amount.valueAsNumber;
   const difference = value - 3000;
   charge.value = currency.format(value);
-  document.querySelector("#receipt-total").textContent = charge.value;
   verdict.classList.toggle("over", difference > 0);
   verdict.textContent = difference > 0 ? `Above cap · ${currency.format(difference)} over the limit`
     : difference < 0 ? `Within cap · ${currency.format(-difference)} below the limit` : "Within cap · exactly at the limit";
 });
-
