@@ -147,7 +147,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
     def root(request: Request):
         role, _ = signed_in(request)
-        return RedirectResponse("/admin" if role == "admin" else "/app" if role else "/login", status_code=303)
+        if not role:
+            return page("landing.html")
+        return RedirectResponse("/admin" if role == "admin" else "/app", status_code=303)
 
     @app.get("/login", include_in_schema=False, dependencies=[Depends(services)])   # 404 for an unknown address
     def login_page():

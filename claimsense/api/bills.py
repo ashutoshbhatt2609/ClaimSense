@@ -72,7 +72,7 @@ def monthly(month, user, s):
         q = q.where(ExpenseBill.user_id == user.id)
     rows = s.scalars(q.order_by(ExpenseBill.spent_on, ExpenseBill.id)).all()
     return [{field: getattr(b, field) for field in ("id", "employee", "team", "spent_on", "category", "paise",
-                                                     "check", "version", "status", "reviewer")} for b in rows]
+                                                     "check", "version", "status", "reviewer", "priority")} for b in rows]
 
 
 def team_totals(month, rows, s):
@@ -110,6 +110,17 @@ def budget(month: Month, body: Budget, admin: User = Depends(require_admin), s: 
         s.rollback()
         raise HTTPException(409, "Budget changed concurrently. Refresh and retry.")
     return {"ok": True}
+
+
+@router.put("/{bill_id}/priority")
+def set_priority(bill_id: int, priority: Literal["normal", "high", "low"],
+                 admin: User = Depends(require_admin), s: Session = Depends(get_db)):
+    result = s.execute(update(ExpenseBill).where(ExpenseBill.id == bill_id, ExpenseBill.status == "pending",
+                       ExpenseBill.user_id != admin.id).values(priority=priority))
+    if result.rowcount != 1:
+        raise HTTPException(409, "Select a pending bill submitted by another person")
+    s.commit()
+    return {"priority": priority}
 
 
 @router.post("/{bill_id}/decision")

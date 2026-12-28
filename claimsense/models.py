@@ -427,6 +427,7 @@ class ExpenseBill(Base):
     version: Mapped[str] = mapped_column(String(80))
     digest: Mapped[str] = mapped_column(String(64))
     mime: Mapped[str] = mapped_column(String(32))
+    priority: Mapped[str | None] = mapped_column(String(8))
     receipt: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
     status: Mapped[str] = mapped_column(String(12), default="pending")
     reviewer: Mapped[str | None] = mapped_column(String(254))

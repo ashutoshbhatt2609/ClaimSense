@@ -16,6 +16,10 @@ def test_receipt_to_monthly_report(employee_api, admin_api):
     assert "Above nightly cap" in item["check"]
     assert emp.get(f"/api/bills/{ident}/receipt").content == b"%PDF-example"
     assert emp.post(f"/api/bills/{ident}/decision?status=approved").status_code == 403
+    priority = f"/api/bills/{ident}/priority?priority=high"
+    assert emp.put(priority, json={}).status_code == 403
+    assert hr.put(priority, json={}).status_code == 200
+    assert hr.get(path).json()["bills"][0]["priority"] == "high"
     assert hr.put("/api/bills/budget?month=2025-02", json={"team":item["team"], "amount":5000}).status_code == 200
     assert hr.post(f"/api/bills/{ident}/decision?status=approved").status_code == 200
     assert hr.post(f"/api/bills/{ident}/decision?status=rejected").status_code == 409
@@ -27,6 +31,7 @@ def test_receipt_to_monthly_report(employee_api, admin_api):
     assert [row["id"] for row in history["bills"]] == [ident]
     assert history["teams"] == []
     assert emp.get(march + "&all_dates=true").json()["bills"][0]["status"] == "approved"
+    assert hr.put(priority, json={}).status_code == 409
     book = load_workbook(BytesIO(hr.get("/api/bills/excel?month=2025-02").content))
     assert book["Bills"]["E2"].value == 3700.25
     assert book["Employee totals"]["D2"].value == 3700.25
