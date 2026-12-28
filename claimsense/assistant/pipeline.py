@@ -6,6 +6,7 @@ message → context builder → cache → hybrid retrieval → rerank → refuse
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 
@@ -32,6 +33,15 @@ BLOCKED = ("I can only answer questions about the HR policies, and I can't chang
            "Please ask about a limit, a claim or a policy.")
 ONLY_PII = ("I removed the personal details from your message and there was no question left to answer. "
             "Please ask again without phone, PAN, bank or card numbers.")
+
+
+GREETING_PREFIX = re.compile(
+    r"^(?:hi+|hello+|hey+|good morning|good afternoon|good evening)\b"
+    r"(?:\s+(?:there|claimsense|team|assistant)\b)?[\s,.!?:;\-–—👋]*",
+    re.IGNORECASE,
+)
+WELCOME = ("Hello! I can help you check your company’s HR policies. "
+           "What would you like to know? For example, “What’s my hotel limit in Pune?”")
 
 
 class Assistant:
@@ -68,8 +78,6 @@ class Assistant:
         ctx = dict(shown=shown, db=db, conv_id=conv_id, state=state, run=run, t0=t0, meter=meter, message=message, snap=snap,
                    user_id=user_id, prewarm=prewarm)
 
-        if not snap.clauses:
-            return self._finish(ctx, message, "refuse", NO_KB, [], "none", "knowledge base empty")
         if not message:
             return self._finish(ctx, message, "refuse", ONLY_PII, [], "none", "only personal details")
         if scan_injection(message):
@@ -77,7 +85,13 @@ class Assistant:
             return self._finish(ctx, message, "refuse", BLOCKED, [], "none", "guardrail: instruction override blocked")
 
         # 1. Answer to our clarifying question? Pick the details out and resume the original question.
-        question = message.strip()
+        question = GREETING_PREFIX.sub("", message.strip(), count=1)
+        if not question:
+            reply = ("Hello again! Please send the details I asked for so I can check your earlier question."
+                     if state.get("pending_q") else WELCOME)
+            return self._finish(ctx, message, "clarify", reply, [], "none", "built-in greeting")
+        if not snap.clauses:
+            return self._finish(ctx, message, "refuse", NO_KB, [], "none", "knowledge base empty")
         followup = False
         if state.get("pending_q"):
             prof["city"] = params.find_city(message) or prof.get("city")

@@ -23,3 +23,9 @@ node_modules/
 *.tfstate*
 *.tfvars
 deploy/sovereign/certs/
+
+# Local hackathon submission and generated evaluation outputs
+/submission/
+/samples/kestrelwave-hr-policy.pdf
+/addons/results/employee-capacity*.json
+/addons/results/pitch-validation/

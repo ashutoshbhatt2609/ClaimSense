@@ -130,3 +130,23 @@ def test_offline_answer_picks_the_sentence_asked_about(svc):
     assert "GST invoice" in a.chat("h", "What document do I need from the hotel?")["answer"]
     ins = a.chat("i", "Can I add my parents to the health insurance?", {"grade": "L2", "city": "Pune"})
     assert "own premium" in ins["answer"]
+
+
+def test_greeting_preserves_pending_policy_question(svc):
+    chat = svc.assistant.chat
+    chat("hello-thread", "Can I claim a cab to the client site?")
+    welcome = chat("hello-thread", "Hello there!")
+    assert welcome["tokens"]["calls"] == 0 and not welcome["retrieved"]
+    assert "earlier question" in welcome["answer"]
+    answer = chat("hello-thread", "Hi, Bengaluru, L2")
+    assert answer["citations"][0]["id"] == "AMD-2026-01"
+
+
+def test_greet_then_ask_with_grounded_model(svc):
+    chat = svc.assistant.chat
+    welcome = chat("welcome", "Hi!")
+    assert "hotel limit" in welcome["answer"] and not welcome["citations"]
+    result = chat("welcome", "Hello! What's the most I can spend on a room for one night?",
+                  {"grade": "L2", "city": "Mumbai"}, levers=Levers(rules=False, cache=False))
+    assert result["tokens"]["calls"] > 0
+    assert result["citations"][0]["id"] == "TRV-3.1"
