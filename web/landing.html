@@ -1,30 +1,238 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#212842"><title>ClaimSense · Employee expenses</title><link rel="icon" href="/assets/favicon.svg"><link rel="stylesheet" href="/assets/css/landing.css"><link rel="stylesheet" href="/assets/css/reel.css"><script defer src="/assets/js/vendor/gsap.min.js"></script><script defer src="/assets/js/vendor/ScrollTrigger.min.js"></script><script defer src="/assets/js/reel.js"></script></head>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#000000">
+<meta name="description" content="ClaimSense answers reimbursement questions from your company's own HR policies, checks each receipt against the limits and takes the claim to HR review.">
+<title>ClaimSense · Employee expenses</title>
+<link rel="icon" href="/assets/favicon.svg">
+<link rel="preload" href="/assets/fonts/outfit-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/wordmark.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="/assets/css/landing.css">
+<link rel="stylesheet" href="/assets/css/reel.css">
+<script src="/assets/js/landing-pre.js"></script>
+<script defer src="/assets/js/landing.js"></script>
+<script defer src="/assets/js/vendor/gsap.min.js"></script>
+<script defer src="/assets/js/vendor/ScrollTrigger.min.js"></script>
+<script defer src="/assets/js/reel.js"></script>
+</head>
 <body id="top">
+<a class="skip" href="#main">Skip to content</a>
+<div class="lamp" id="lamp" aria-hidden="true"></div>
+<div class="shade" id="shade" aria-hidden="true"></div>
 
-<header><a class="brand" href="/">ClaimSense</a><nav aria-label="Landing page"><a class="sign-in" href="/login">Sign in ↗</a></nav></header>
-<main class="landing-story"><section class="poster" aria-labelledby="poster-title">
-  <h1 id="poster-title">From receipt<br><i>to review.</i></h1>
-  <div class="paper-art" aria-hidden="true">
-    <div class="paper-back"></div>
-    <div class="folio"><div class="folio-head">HOTEL FOLIO <span>✳</span></div>
-      <div class="folio-meta">PUNE / ONE NIGHT</div><div class="folio-lines"></div>
-      <div class="folio-total"><small>TOTAL</small>₹2,500</div><div class="bars"></div>
-    </div><div class="paper-stamp">✓ Within cap</div>
+<main id="main">
+
+<!-- =============================================================== the desk: one receipt, one clause, one stamp -->
+<section class="desk" aria-labelledby="title">
+  <header class="top wrap">
+    <a class="wordmark" href="/" aria-label="ClaimSense home">ClaimSense</a>
+    <a class="signin" href="/login">Sign in</a>
+  </header>
+
+  <div class="wrap desk-grid">
+    <div class="pitch">
+      <h1 id="title"><span class="line"><span>From receipt</span></span> <span class="line"><span>to review.</span></span></h1>
+      <p class="lead">Check the policy before you spend. Follow your claim after you file.</p>
+      <div class="actions">
+        <a class="btn" href="/login">Open your workspace</a>
+        <a class="textlink" href="#claim">See what happens to a claim</a>
+      </div>
+    </div>
+
+    <div class="tableau first" id="tableau">
+      <article class="policy" aria-label="Clause from the sample travel policy">
+        <header><span>Travel policy</span><span class="code">TRV-3.1</span></header>
+        <h2>Hotel stay</h2>
+        <p>Hotel stays on official travel are reimbursed up to a nightly cap. For grades L1 to L2 the cap is <mark data-cap="l12-t1">₹3,500 per night in Tier-1 cities</mark> and <mark data-cap="l12-t2">₹2,500 per night in Tier-2 cities</mark>. For grade L3 the cap is <mark data-cap="l3-t1">₹5,000 per night in Tier-1 cities</mark> and <mark data-cap="l3-t2">₹3,500 per night in Tier-2 cities</mark>. For grades L4 to L5 the cap is <mark data-cap="l45-t1">₹8,000 per night in Tier-1 cities</mark> and <mark data-cap="l45-t2">₹5,500 per night in Tier-2 cities</mark>. A GST invoice from the hotel is required.</p>
+        <footer>From the sample policy that ships with ClaimSense.</footer>
+      </article>
+
+      <div class="till">
+      <div class="printer">
+        <span class="light" aria-hidden="true"></span>
+        <button class="again" id="again" type="button">Print again</button>
+        <div class="mouth" aria-hidden="true"><i></i></div>
+      </div>
+      <div class="receipt" role="group" aria-label="Sample hotel invoice"><div class="roll">
+        <p class="r-head"><b>HOTEL INVOICE</b><span>GST</span></p>
+        <dl>
+          <div><dt>Guest</dt><dd id="r-guest">Asha Rao</dd></div>
+          <div><dt>City</dt><dd id="r-city">Bengaluru</dd></div>
+          <div><dt>Nights</dt><dd>1</dd></div>
+        </dl>
+        <p class="r-total"><span>TOTAL</span><output id="r-total" for="amount">₹3,200</output></p>
+        <p class="stamp" id="stamp" aria-hidden="true"><b id="stamp-word">WITHIN CAP</b><span id="stamp-note">₹300 under the ₹3,500 cap</span></p>
+        <div class="bars" aria-hidden="true"></div>
+        <div class="sheen" aria-hidden="true"><i></i></div>
+      </div></div>
+      </div>
+    </div>
+
+    <form class="controls" id="check" novalidate>
+      <fieldset>
+        <legend>Grade</legend>
+        <div class="choice">
+          <label><input type="radio" name="grade" value="l12" checked><span>L1 to L2</span></label>
+          <label><input type="radio" name="grade" value="l3"><span>L3</span></label>
+          <label><input type="radio" name="grade" value="l45"><span>L4 to L5</span></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>City</legend>
+        <div class="choice">
+          <label><input type="radio" name="tier" value="t1" checked><span>Tier-1</span></label>
+          <label><input type="radio" name="tier" value="t2"><span>Tier-2</span></label>
+        </div>
+      </fieldset>
+      <div class="bill">
+        <label for="amount">Bill for one night</label>
+        <div class="ruler">
+          <input id="amount" type="range" min="500" max="10000" step="100" value="3200" aria-describedby="verdict">
+          <i class="cap-mark" id="cap-mark" aria-hidden="true"><span id="cap-label">cap ₹3,500</span></i>
+        </div>
+      </div>
+      <p class="sr-only" id="verdict" role="status">Within nightly cap. ₹300 below the limit.</p>
+    </form>
   </div>
-  <div class="poster-note">Check the policy before you spend. Follow your claim after you file.</div>
 </section>
-<section id="product" class="reel" aria-label="ClaimSense product reel">
-<div class="stage"><div class="play-word" aria-hidden="true">PLAY</div><div class="claim-word" aria-hidden="true">CLAIM</div>
-<div class="screen"><div class="screen-label">CLAIMSENSE <span>/ EXPENSE DESK</span></div>
-<div class="ticket-path" aria-hidden="true"><div class="ticket"><b>HOTEL FOLIO</b><hr><small>PUNE · 1 NIGHT</small><strong>₹2,500</strong><div class="bars"></div><div class="scan"></div></div></div>
-<article class="scene" id="scene-1"><div class="scene-content"><small>Hotel stay</small><h2>Got a bill?</h2><p>One night · Pune</p><span class="reel-value value-0">₹2,500</span></div></article><article class="scene" id="scene-2"><div class="scene-content"><small>Employee sign-in</small><h2>Ask for access.</h2><p>Demo employee · signed in</p><span class="reel-value value-1">Request access</span></div></article><article class="scene" id="scene-3"><div class="scene-content"><small>Access request</small><h2>HR says yes.</h2><p>Employee access · pending</p><span class="reel-value value-2">Approve</span></div></article><article class="scene" id="scene-4"><div class="scene-content"><small>Policy assistant</small><h2>Ask your policy.</h2><p>What is the hotel limit per night?</p><span class="reel-value value-3">The example cap is ₹3,000 per night.</span></div></article><article class="scene" id="scene-5"><div class="scene-content"><small>Receipt uploaded</small><h2>Checked against policy.</h2><p>Hotel bill · ₹2,500</p><span class="reel-value value-4">Within cap</span></div></article><article class="scene" id="scene-6"><div class="scene-content"><small>HR claim review</small><h2>From receipt to review.</h2><p>Receipt checked · ₹2,500</p><span class="reel-value value-5">Approved</span></div></article><article class="scene" id="scene-7"><div class="scene-content"><small>ClaimSense</small><h2>Open your workspace.</h2><p>Employee expenses and HR review</p><a class="reel-link" href="/login">Open your workspace ↗</a></div></article></div></div>
-<div class="reel-controls"><span class="scroll-hint">↓ Scroll to play</span></div></section>
-</main>
-<footer class="folio-footer">
-  <div class="footer-actions">
-    <p>Policy assistant &amp; expense review</p>
-    <a href="/login">Open your workspace <span aria-hidden="true">↗</span></a>
+
+<!-- =============================================================== what happens to a claim -->
+<section class="claim" id="claim" aria-labelledby="claim-title">
+  <div class="wrap claim-grid">
+    <div class="claim-head">
+      <h2 id="claim-title">What happens to a claim</h2>
+      <p>Four steps, from the first question to HR's decision.</p>
+      <div class="slip" id="slip" aria-hidden="true">
+        <p class="r-head"><b>CLAIM</b><span>HOTEL</span></p>
+        <p class="s-who"><span>Asha Rao, Bengaluru</span><b>₹3,200</b></p>
+        <ul>
+          <li><i></i><span>Asked</span><em>TRV-3.1</em></li>
+          <li><i></i><span>Submitted</span><em>receipt attached</em></li>
+          <li><i></i><span>Checked</span><em>within cap</em></li>
+          <li><i></i><span>Decided</span><em>by HR</em></li>
+        </ul>
+        <p class="stamp"><b>APPROVED</b></p>
+      </div>
+    </div>
+    <ol class="ledger" id="ledger">
+      <li>
+        <span class="state">Asked</span>
+        <div class="what"><h3>You ask what you can claim</h3>
+          <p>The assistant answers for your grade and city, and names the clause the answer comes from.</p></div>
+        <p class="proof"><q>What is my hotel limit per night?</q><span class="code">TRV-3.1 Hotel stay</span></p>
+      </li>
+      <li>
+        <span class="state">Submitted</span>
+        <div class="what"><h3>You upload the receipt</h3>
+          <p>Add the date, amount, type and city, and attach the receipt as a PDF or a photo.</p></div>
+        <p class="proof"><span class="code">hotel-invoice.pdf</span><span>₹3,200, hotel, Bengaluru</span></p>
+      </li>
+      <li>
+        <span class="state">Checked</span>
+        <div class="what"><h3>It is checked against the policy</h3>
+          <p>A hotel bill is compared with the nightly cap for your grade and city. Other bills are marked for manual review.</p></div>
+        <p class="proof"><span class="code">Within nightly cap: INR 3500 (TRV-3.1, Bengaluru, L2)</span></p>
+      </li>
+      <li>
+        <span class="state">Decided</span>
+        <div class="what"><h3>HR approves or rejects</h3>
+          <p>HR sees claims in priority order with the check beside each one. The decision shows in your claim history.</p></div>
+        <p class="proof"><span class="decision">Approved</span><span>Reviewed by HR</span></p>
+      </li>
+    </ol>
   </div>
-  <div class="footer-signature"><strong>ClaimSense</strong><a href="#top">Back to top ↑</a></div>
-</footer></body></html>
+</section>
+
+<!-- =============================================================== one claim, seven cards
+     Always in this order. With motion the section is pinned and the scroll moves the cards through on one level; without it the cards are simply shown one after the other. Everything in it is mock data: nothing
+     here calls the server. -->
+<section class="reel" id="reel" aria-label="ClaimSense product reel">
+  <div class="stage">
+    <h2 class="reel-title">Follow one claim</h2>
+    <div class="row">
+      <article class="scene"><h3>Got a bill?</h3><div class="ticket" role="img" aria-label="Sample hotel receipt, one night in Pune, total ₹2,500">
+          <p class="r-head"><b>HOTEL RECEIPT</b><span>GST</span></p>
+          <dl><div><dt>City</dt><dd>Pune</dd></div><div><dt>Nights</dt><dd>1</dd></div><div><dt>Room</dt><dd>₹2,200</dd></div><div><dt>Taxes</dt><dd>₹300</dd></div></dl>
+          <p class="r-total"><span>TOTAL</span><output>₹2,500</output></p>
+          <div class="bars"></div>
+        </div></article>
+
+      <article class="scene"><h3>Ask for access.</h3><div class="card">
+          <p class="who"><i>AR</i><span>Asha Rao<small>Employee</small></span></p>
+          <p class="field"><small>Work email</small>asha.rao@example.com</p>
+          <p class="field"><small>Password</small>••••••••••</p>
+          <p class="push" data-press>Request access</p>
+          <p class="after">Request sent to HR</p>
+        </div></article>
+
+      <article class="scene"><h3>HR says yes.</h3><div class="card">
+          <p class="who"><i>HR</i><span>HR team<small>1 new access request</small></span></p>
+          <p class="field"><small>From</small>Asha Rao, Engineering, Pune</p>
+          <p class="pair"><span class="push" data-press>Approve</span><span class="push quiet">Reject</span></p>
+          <p class="after">Access approved</p>
+        </div></article>
+
+      <article class="scene"><h3>Ask your policy.</h3><div class="card chat">
+          <p class="ask">What is the hotel limit per night?</p>
+          <p class="reply">The example cap is ₹3,000 per night.</p>
+        </div></article>
+
+      <article class="scene"><h3>Checked against the policy.</h3><div class="card">
+          <p class="who"><i>AR</i><span>hotel-receipt.pdf<small>₹2,500, hotel, one night</small></span></p>
+          <p class="upload" aria-hidden="true"><i></i></p>
+          <p class="line"><span>Example cap</span><b>₹3,000</b></p>
+          <p class="line"><span>This bill</span><b>₹2,500</b></p>
+          <p class="after">Within cap</p>
+        </div></article>
+
+      <article class="scene"><h3>HR approves the claim.</h3><div class="card">
+          <p class="who"><i>HR</i><span>HR team<small>Claim from Asha Rao</small></span></p>
+          <p class="line"><span>Hotel, Pune</span><b>₹2,500</b></p>
+          <p class="line"><span>Policy check</span><b>Within cap</b></p>
+          <p class="pair"><span class="push" data-press>Approve</span><span class="push quiet">Reject</span></p>
+          <p class="stamp"><b>APPROVED</b></p>
+        </div></article>
+
+      <article class="scene"><h3>Ready when your receipt is.</h3><div class="card">
+          <p class="big">Ask, submit and follow every claim in one place.</p>
+          <a class="btn" href="/login">Open your workspace</a>
+        </div></article>
+    </div>
+  </div>
+</section>
+
+<!-- =============================================================== the fine print -->
+<section class="fine" aria-labelledby="fine-title">
+  <div class="wrap fine-grid">
+    <h2 id="fine-title">The fine print</h2>
+    <ol>
+      <li>Answers come only from the policies HR has published, and each one names its clause. Questions outside the policy are declined.</li>
+      <li>Phone, PAN, Aadhaar, card and bank numbers are removed from a question before it is processed.</li>
+      <li>Employees see only their own chats and claims. Only HR can change policies, people and decisions.</li>
+      <li>Sign-ins, uploads, edits, publishes and rollbacks are written to an audit log for HR.</li>
+    </ol>
+  </div>
+</section>
+
+</main>
+
+<!-- =============================================================== sign here -->
+<footer class="sign">
+  <div class="wrap">
+    <h2>Open your workspace</h2>
+    <p>Sign in with your work email. New here? Use the activation link HR sent you.</p>
+    <div class="sign-line" id="sign-line">
+      <i aria-hidden="true"></i>
+      <a class="btn" href="/login">Sign in</a>
+    </div>
+    <div class="foot-row">
+      <a class="wordmark" href="/" aria-label="ClaimSense home">ClaimSense</a>
+      <span>Policy assistant and expense review</span>
+      <a class="textlink" href="#top">Back to top</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

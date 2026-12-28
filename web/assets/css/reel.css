@@ -1,49 +1,56 @@
-body{--navy:#212842;--cream:#F0E7D5;background:var(--cream);color:var(--navy)}
-header,footer{border-color:var(--navy)}.lead,h1 em,.scale,footer{color:var(--navy)}.action,.demo{background:var(--navy);color:var(--cream)}.demohead .kicker,.demohead p,.foot{color:var(--cream)}.receipt{background:var(--cream);color:var(--navy);box-shadow:none}.receipt-head{border-color:var(--navy)}input[type=range]{accent-color:var(--navy)}
-:focus-visible{outline:3px solid currentColor;outline-offset:3px}button:disabled,input:disabled{opacity:1;cursor:default}
-.reel{color:var(--navy);padding:12px clamp(16px,5vw,80px) 20px;isolation:isolate;overflow:clip}
-.reel-controls{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.stage{position:relative}.play-word,.claim-word{display:none}.screen{position:relative;background:var(--navy);color:var(--cream);border-radius:24px;overflow:hidden}.screen-label{padding:18px 24px;font:700 13px/1.5 monospace;letter-spacing:.12em}.scene{padding:20px;border-top:1px solid var(--cream)}.scene small,.ticket small{font:600 12px/1.4 monospace;letter-spacing:.1em}.scene h2{font:normal clamp(28px,4vw,68px)/1 Georgia,serif;letter-spacing:-.055em;margin:8px 0}.scene p{margin:12px 0}.reel-value,.reel-link{display:inline-block;padding:6px 12px;border:1px solid;border-radius:4px}.value-4,.value-5{background:#c5d6bd;color:var(--navy)}.value-5{font-weight:bold;text-transform:uppercase;letter-spacing:.08em}.reel-link{background:var(--cream);color:var(--navy);border:1px solid;border-radius:5px;font:600 15px/1.4 system-ui;cursor:pointer}.reel-link:hover{background:var(--navy);color:var(--cream);outline:1px solid var(--cream)}
-.ticket-path{display:none}.ticket{position:relative;background:var(--cream);color:var(--navy);padding:clamp(12px,2vw,30px);border-bottom:5px double;font-family:monospace}.ticket b{letter-spacing:.1em}.ticket strong{display:block;font-size:clamp(28px,4vw,68px);letter-spacing:-.08em}.ticket hr{border:0;border-top:1px dashed}.bars{height:16px;width:80%;background:repeating-linear-gradient(90deg,var(--navy) 0 2px,transparent 2px 5px,var(--navy) 5px 6px,transparent 6px 8px)}.scan{position:absolute;inset:10% 0 auto;height:3px;background:var(--navy);opacity:0}
-.reel-controls{padding:12px 0;font:600 13px/1.4 monospace}.scroll-hint{visibility:hidden}
-@media(min-width:761px) and (prefers-reduced-motion:no-preference){
-.reel.motion{height:100svh;display:grid;grid-template-rows:minmax(0,1fr) auto}.motion .stage{display:grid;place-items:center}.motion .screen{width:min(100%,1450px);height:94%;max-height:800px}.motion .play-word,.motion .claim-word{display:block;position:absolute;top:50%;translate:0 -50%;font:750 clamp(50px,9vw,170px)/1 system-ui;letter-spacing:-.09em}.play-word{left:0}.claim-word{right:0}.motion .scene{position:absolute;inset:10% 4% 5% 48%;display:grid;align-content:center;border:0}.motion .ticket-path{display:block;position:absolute;top:34%;left:12%;width:28%}.motion .scroll-hint{visibility:visible}
+/* One claim: seven solid cards, always in the same order. Uses the colours, .stamp and .btn of landing.css.
+   Without .motion (no script, or reduced motion) it is a plain section: every card, one after the other.
+   reel.js adds .motion, pins .stage and moves the cards with the scroll; only transform and opacity change. */
+.reel .stage { display: grid; justify-items: center; gap: 34px; padding: clamp(64px, 8vw, 110px) clamp(14px, 3vw, 36px); }
+.reel-title { font-size: clamp(2rem, 3.7vw, 3.375rem); line-height: 1.04; letter-spacing: -.035em; font-weight: 300; }
+.reel .row { width: min(100%, 1180px); display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 44px 30px; }
+.reel .scene h3 { margin-bottom: 14px; font-size: 1.375rem; font-weight: 500; letter-spacing: -.02em; }
+
+/* the receipt */
+.ticket { width: 290px; margin-inline: auto; padding: 24px 20px 22px; border-radius: 6px; background: var(--white) var(--grain); color: var(--ink); font: 400 .875rem/1.5 var(--mono); box-shadow: var(--edge); }
+.ticket dl { padding: 10px 0; }
+.ticket dl div { display: flex; justify-content: space-between; padding: 2px 0; }
+.ticket dt { color: var(--ink-2); }
+.ticket .bars { margin-top: 18px; }
+
+/* the cards */
+.reel .card { padding: 24px; border-radius: 24px; background: var(--paper); color: var(--ink); box-shadow: 0 1px 0 #fff inset, var(--edge); }
+.reel .card > * + * { margin-top: 12px; }
+.reel .who { display: flex; align-items: center; gap: 12px; font-weight: 500; line-height: 1.3; }
+.reel .who i { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: var(--ink); color: var(--white); font-style: normal; font-size: .875rem; }
+.reel small { display: block; font-size: .8125rem; font-weight: 400; color: var(--ink-2); }
+.reel .field { padding: 9px 16px 10px; border: 1px solid #d0d0d0; border-radius: 14px; background: #fff; line-height: 1.35; }
+.reel .push { display: grid; place-items: center; min-height: 46px; border-radius: 99px; background: var(--ink); color: var(--white); font-weight: 500; }
+.reel .push.quiet { background: none; border: 1.5px solid var(--ink); color: var(--ink); }
+.reel .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.reel .after { width: fit-content; margin-inline: auto; color: var(--stamp); font-size: .9375rem; font-weight: 600; }
+.reel .line { display: flex; justify-content: space-between; gap: 16px; padding-bottom: 10px; border-bottom: 1px solid rgb(0 0 0 / 20%); }
+.reel .line b { font-weight: 500; }
+.reel .upload { height: 6px; border-radius: 6px; overflow: hidden; background: #d9d9d9; }
+.reel .upload i { display: block; height: 100%; border-radius: 6px; background: var(--stamp); transform-origin: 0 50%; }
+.reel .chat p { width: fit-content; max-width: 88%; padding: 12px 17px; border-radius: 22px; line-height: 1.4; }
+.reel .chat .ask { margin-left: auto; border-bottom-right-radius: 7px; background: var(--ink); color: var(--paper); }
+.reel .chat .reply { border-bottom-left-radius: 7px; background: var(--shade); }
+.reel .big { font-size: 1.375rem; line-height: 1.3; letter-spacing: -.015em; }
+.reel .card .btn { width: 100%; margin-top: 20px; background: var(--ink); color: #fff; box-shadow: none; }
+.reel .card .stamp { margin: 20px auto 8px; padding: 6px 16px 5px; font-family: var(--mono); }
+
+/* ---------- with motion: one level
+   All cards share one place in the middle and stand on the same line, with their captions on one line below. The next one
+   comes in from the right and the last one leaves to the left: straight, upright, never up or down. */
+.reel.motion .stage { height: 100vh; height: 100svh; padding: 0; gap: 0; place-items: center; overflow: clip; }
+.reel.motion .reel-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.reel.motion .row { width: 400px; grid-template-columns: 100%; gap: 0; align-items: end; }
+.reel.motion .scene { grid-area: 1 / 1; display: flex; flex-direction: column-reverse; will-change: transform; }
+.reel.motion .scene h3 { margin: 34px 0 0; text-align: center; font-size: clamp(1.5rem, 2.3vw, 2rem); white-space: nowrap; }
+
+@media (max-width: 860px) {
+  .reel.motion .row { width: min(84vw, 360px); }
+  .reel.motion .card { padding: 18px; }
+  .reel.motion .scene h3 { margin-top: 28px; white-space: normal; text-wrap: balance; }
 }
-@media(max-width:760px){.reel{padding-inline:12px}.screen{border-radius:14px}.scene{min-height:34svh;display:grid;align-content:center;padding:22px}.reel-controls{flex-wrap:wrap;justify-content:center}.scroll-hint{display:none}.motion .ticket-path{display:block;position:absolute;width:28%;left:4%;top:0}.motion .scene{padding-left:37%}.ticket{padding:8px}.ticket b,.ticket small{font-size:10px}.screen-label{padding:12px}}
-@media(prefers-reduced-motion:reduce){.scroll-hint{display:none}.scene{min-height:0}.ticket-path{display:block;position:static;width:min(230px,90%);margin:12px 20px}}
-
-@media(max-width:760px){.reel-controls{position:sticky;bottom:0;background:var(--cream)}}
-
-/* Printed folio cover */
-body { margin:0; }
-header { max-width:none; height:66px; padding-inline:clamp(18px,5vw,84px); background:var(--navy); color:var(--cream); border-bottom:1px solid rgb(240 231 213 / 30%); }
-header .brand { font-weight:850; letter-spacing:-.07em; }
-header nav { display:flex; align-items:center; gap:clamp(12px,3vw,44px); font:600 13px/1.4 monospace; }
-header .sign-in { background:var(--cream); color:var(--navy); padding:9px 15px; }
-.poster { position:relative; isolation:isolate; display:grid; justify-items:center; align-content:start; overflow:hidden; min-height:clamp(510px,76svh,840px); padding:clamp(36px,5vw,72px) 18px 100px; color:var(--cream); background-color:var(--navy); background-image:linear-gradient(rgb(240 231 213 / 6%) 1px,transparent 1px),linear-gradient(90deg,rgb(240 231 213 / 6%) 1px,transparent 1px); background-size:56px 56px; }
-.poster::after { content:"";position:absolute; inset:auto 0 -1px; height:20px; background:var(--cream); clip-path:polygon(0 60%,8% 60%,8% 0,12% 0,12% 75%,30% 75%,30% 35%,36% 35%,36% 80%,69% 80%,69% 20%,80% 20%,80% 60%,96% 60%,96% 5%,100% 5%,100% 100%,0 100%); }
-.poster h1,.checker-heading { margin:0; font:950 clamp(54px,9.7vw,148px)/.85 system-ui,sans-serif; text-transform:uppercase; letter-spacing:-.085em; text-align:center; }
-.poster h1 i { font:inherit; color:var(--cream); }
-.paper-art { position:relative; width:clamp(165px,19vw,284px); margin-top:1.25rem; transform:rotate(-8deg); }
-.folio,.paper-back { background:var(--cream); color:var(--navy); }
-.paper-back { position:absolute; inset:4px -5px -3px 0; transform:rotate(9deg); opacity:.65; }
-.folio { position:relative; padding:18px 20px 27px; clip-path:polygon(0 0,100% 0,100% 97%,95% 100%,90% 97%,85% 100%,80% 97%,75% 100%,70% 97%,65% 100%,60% 97%,55% 100%,50% 97%,45% 100%,40% 97%,35% 100%,30% 97%,25% 100%,20% 97%,15% 100%,10% 97%,5% 100%,0 97%); font-family:monospace; }
-.folio-head,.folio-total { display:flex; justify-content:space-between; align-items:center; font-weight:bold; }.folio-head{border-bottom:2px solid;padding-bottom:8px}.folio-head span{font-size:24px}.folio-meta,.folio-total small{font:700 11px/1.4 monospace;letter-spacing:.08em}.folio-meta{margin:10px 0}.folio-lines{height:20px;background:repeating-linear-gradient(var(--navy) 0 1px,transparent 1px 8px); opacity:.35}.folio-total{font-size:clamp(22px,3.4vw,46px)}.folio .bars{width:62%;height:12px}
-.paper-stamp { position:absolute; right:-25%; bottom:20%; transform:rotate(16deg); background:var(--navy); color:var(--cream); border:3px double; padding:5px 10px; font:bold 14px monospace; text-transform:uppercase; }
-.poster-note { position:absolute; bottom:12%; font:650 14px/1.5 monospace; }.poster-note{left:6%;max-width:21ch}
-header .sign-in:hover{background:var(--navy);color:var(--cream);outline:1px solid}.poster a:focus-visible,header a:focus-visible{outline:3px solid var(--cream);outline-offset:4px}
-.checker-heading{font-size:clamp(42px,6vw,92px);text-align:left}.demo{border-radius:4px}.action{border-radius:2px}footer{background:var(--navy);color:var(--cream)}
-@media(max-width:760px){header{padding-inline:14px}header nav{font-size:12px}.poster{min-height:0;padding-bottom:48px;gap:16px}.paper-art{margin-top:4px}.poster-note{position:static}.poster-note{max-width:34ch;text-align:center}.poster h1{font-size:clamp(52px,12vw,88px)}}
-@media(max-width:380px){header nav{gap:9px}.sign-in{padding:6px!important}}
-
-main.landing-story { display:block; max-width:none; margin:0; padding:0; }
-.folio-footer { position:relative; display:block; max-width:none; margin:0; padding:clamp(34px,6vw,85px) clamp(20px,6vw,96px) 28px; background:var(--navy); color:var(--cream); }
-.folio-footer::before { content:""; position:absolute; inset:-8px 0 auto; height:9px; background:linear-gradient(135deg,transparent 50%,var(--navy) 50%) 0 0/16px 16px repeat-x,linear-gradient(225deg,transparent 50%,var(--navy) 50%) 0 0/16px 16px repeat-x; pointer-events:none; }
-.footer-actions,.footer-signature { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px; }
-.footer-actions { padding-bottom:24px; border-bottom:1px dashed var(--cream); }
-.footer-actions p { margin:0; font:600 14px/1.5 monospace; }
-.footer-actions a { padding:12px 18px; background:var(--cream); color:var(--navy); border:1px solid var(--cream); }
-.footer-actions a:hover { background:var(--navy); color:var(--cream); }
-.footer-signature { align-items:baseline; padding-top:24px; }
-.footer-signature strong { font:850 clamp(50px,10vw,150px)/1 system-ui,sans-serif; letter-spacing:-.085em; }
-.folio-footer a:focus-visible { outline:3px solid var(--cream); outline-offset:4px; }
+/* Short screens: smaller parts, so a card and its caption always fit. */
+@media (max-height: 620px) {
+  .reel.motion .field + .field, .reel.motion .ticket .bars { display: none; }
+  .reel.motion .scene h3 { margin-top: 20px; font-size: 1.25rem; }
+}
