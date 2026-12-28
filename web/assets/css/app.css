@@ -460,7 +460,6 @@ pre.json { margin: 0; font-family: var(--mono); font-size: 11.5px; white-space: 
 .loader { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 80px 20px; color: var(--muted); font-size: 13.5px; }
 .spin { width: 20px; height: 20px; border-radius: 50%; border: 2.5px solid var(--line); border-top-color: var(--ink); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-@media (max-width: 350px) { .topbar .views button.on .lbl { display: none; } }
 @media (prefers-reduced-motion: reduce) { .spin, .typing i, .toast, .drawer, .overlay { animation: none; } }
 .welcome h2 { font-size: 20px; font-weight: 550; }
 .console-bar { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px 22px; flex-wrap: wrap; padding: 18px 22px 14px;
@@ -549,22 +548,32 @@ pre.json { margin: 0; font-family: var(--mono); font-size: 11.5px; white-space: 
 .cite.ask-hr:disabled { cursor: default; color: var(--ok); }
 .cm-only-phone { display: none; }
 @media (max-width: 1280px) { .topbar .date { display: none; } }
-@media (max-width: 1180px) { .workspace.cm { grid-template-columns: 250px minmax(0, 1fr); } }
+@media (max-width: 1180px) {
+  .workspace.cm { grid-template-columns: 250px minmax(0, 1fr); }
+  /* Two rows: logo and buttons first, then the section tabs across the full width, by name. */
+  .app .topbar { flex-wrap: wrap; gap: 8px; }
+  .topbar .views { order: 1; flex: 1 0 100%; min-width: 0; }
+  .topbar .views button { flex: 1 1 auto; justify-content: center; height: 38px; }
+  .app .workspace.show-convs .convs, .app .workspace.show-panel .panel { top: 122px; }
+}
 @media (max-width: 760px) {
   .workspace.cm { grid-template-columns: minmax(0, 1fr); }
   .cm-only-phone { display: inline-flex; }
-  .views button { padding: 0 9px; }
-  .topbar .views button.on .lbl { display: inline; font-size: 13px; }
-  .app .topbar { gap: 5px; }
+  .topbar .views button { position: relative; gap: 0; padding: 0 6px; }
+  .topbar .views svg { display: none; }
+  .topbar .views .lbl { display: inline; }
+  .topbar .views .pill-count { position: absolute; top: -7px; right: 2px; min-width: 17px; height: 17px; padding: 0 5px; font-size: 10px; box-shadow: 0 0 0 2px var(--surface); }
   .chat-h h2 { white-space: nowrap; font-size: 17px; }
-  /* room for the section tabs: logo mark only, avatar only */
   .topbar > * { flex-shrink: 0; }
-  .topbar .logo > span { display: none; }
   .menu > .btn { padding: 0 5px; }
   .menu > .btn > span:not(.ava), .menu > .btn > svg { display: none; }
   .page .workspace.cm { height: calc(100dvh - 150px); }
   .cm-msg { padding-right: 34px; }
   .ann { padding: 16px; }
+}
+@media (max-width: 350px) {
+  .app .topbar { column-gap: 2px; }
+  .topbar .views .lbl { font-size: 12px; }
 }
 
 /* Keep the policy list and navigation in one scroll area on shorter displays. */
