@@ -363,7 +363,7 @@ def put_settings(body: SettingsIn, request: Request, admin: User = Depends(requi
 def _user_out(u: User, params) -> dict:
     return {"id": u.id, "email": u.email, "name": u.name, "role": u.role, "grade": u.grade, "city": u.city,
             "tier": params.tier_label(params.tier_of(u.city)) if u.city else None, "department": u.department,
-            "employee_code": u.employee_code, "status": u.status, "is_active": u.is_active, "google": bool(u.google_sub),
+            "employee_code": u.employee_code, "manager_id": u.manager_id, "heads_department": bool(u.heads_department), "status": u.status, "is_active": u.is_active, "google": bool(u.google_sub),
             "last_login_at": u.last_login_at.isoformat() + "Z" if u.last_login_at else None,
             "created_at": u.created_at.isoformat() + "Z",
             "grade_known": u.grade in params.grades if u.grade else None}
@@ -387,6 +387,16 @@ def _normalise_grade(grade: str | None, params) -> str | None:
     return g
 
 
+def _check_manager(s: Session, manager_id: int | None, user_id: int | None = None) -> None:
+    if manager_id is None:
+        return
+    if manager_id == user_id:
+        raise HTTPException(400, "People cannot be their own manager")
+    manager = s.get(User, manager_id)
+    if manager is None or not manager.is_active:
+        raise HTTPException(400, "Choose a manager with an active account")
+
+
 @router.get("/users")
 def list_users(request: Request, s: Session = Depends(get_db)):
     params = services(request).kb.current().params
@@ -402,7 +412,9 @@ def create_user(body: UserIn, request: Request, admin: User = Depends(require_ad
         grade = _normalise_grade(body.grade, params)
     except ValueError as e:
         raise HTTPException(400, str(e))
-    u = User(email=body.email, name=body.name.strip(), role=body.role, grade=grade,
+    _check_manager(s, body.manager_id)
+    u = User(email=body.email, name=body.name.strip(), role=body.role, grade=grade, manager_id=body.manager_id,
+             heads_department=body.heads_department,
              city=(body.city or "").strip().title() or None, department=body.department,
              employee_code=body.employee_code)
     s.add(u)
@@ -428,6 +440,8 @@ def patch_user(user_id: int, body: UserPatch, request: Request, admin: User = De
             changes["grade"] = _normalise_grade(changes["grade"], params)
         except ValueError as e:
             raise HTTPException(400, str(e))
+    if changes.get("manager_id") != u.manager_id:            # keeping a manager who has since left is allowed
+        _check_manager(s, changes.get("manager_id"), u.id)
     if "city" in changes:
         changes["city"] = (changes["city"] or "").strip().title() or None
     for k, v in changes.items():
@@ -463,6 +477,8 @@ _ALIASES = {
     "department": ["department", "dept", "function", "team"],
     "employee_code": ["employee code", "employee id", "emp id", "emp code", "id", "staff id"],
     "role": ["role", "access"],
+    "manager": ["manager", "manager email", "reporting manager", "reports to"],
+    "heads_department": ["department head", "heads department", "hod"],
 }
 
 
@@ -509,7 +525,7 @@ async def import_users(request: Request, file: UploadFile = File(...), admin: Us
     records = _read_roster(file.filename or "", data)
     if len(records) > 5000:
         raise HTTPException(400, "Import at most 5,000 employees at a time")
-    created, updated, errors, invites = 0, 0, [], []
+    created, updated, errors, invites, managers = 0, 0, [], [], []
     for n, r in enumerate(records, start=2):
         email = r.get("email", "").lower()
         if "@" not in email:
@@ -536,6 +552,17 @@ async def import_users(request: Request, file: UploadFile = File(...), admin: Us
             s.flush()
             invites.append({"email": email, "name": u.name, "invite_link": _issue_invite(request, u)})
             created += 1
+        if r.get("heads_department"):
+            u.heads_department = r["heads_department"].lower() in ("yes", "y", "true", "1")
+        if r.get("manager"):
+            managers.append((n, u, r["manager"].lower()))
+    s.flush()
+    for n, u, email in managers:                     # after the loop, so the order of the rows does not matter
+        manager = s.scalars(select(User).where(User.email == email, User.is_active.is_(True))).first()
+        if manager is None or manager.id == u.id:
+            errors.append(f"Row {n} ({u.email}): no active account for the manager {email}")
+        else:
+            u.manager_id = manager.id
     audit.record(s, "user.import", admin, file.filename, {"created": created, "updated": updated,
                                                           "errors": len(errors)}, ip=client_ip(request))
     s.commit()

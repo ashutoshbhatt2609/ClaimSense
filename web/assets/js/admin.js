@@ -568,7 +568,8 @@ async function employees(page) {
       h("td", {}, h("div", { class: "who-cell" }, ava(u.name), h("div", {}, h("div", { class: "cell-main" }, u.name), h("div", { class: "cell-sub" }, [u.email, u.employee_code].filter(Boolean).join(" · "))))),
       h("td", {}, u.grade ? (u.grade_known === false ? badge("bad", `${u.grade}?`) : u.grade) : h("span", { class: "muted" }, "–")),
       h("td", {}, u.city || h("span", { class: "muted" }, "–"), u.tier ? h("div", { class: "cell-sub" }, u.tier) : null),
-      h("td", { class: "hide-sm" }, u.department || h("span", { class: "muted" }, "–")),
+      h("td", { class: "hide-sm" }, u.department || h("span", { class: "muted" }, "–"),
+        h("div", { class: "cell-sub" }, [u.heads_department ? "Department head" : null, u.manager_id ? `Manager: ${users.find((m) => m.id === u.manager_id)?.name || "–"}` : null].filter(Boolean).join(" · "))),
       h("td", { class: "hide-sm" }, u.role === "admin" ? badge("dark", "HR admin") : "Employee"),
       h("td", {}, badge(...({ active: ["ok", "Active"], invited: ["warn", "Invited"], deactivated: ["", "Deactivated"] })[u.status])),
       h("td", { class: "small muted hide-sm" }, u.last_login_at ? when(u.last_login_at) : "never",
@@ -591,17 +592,24 @@ async function employees(page) {
     const city = h("input", { class: "input", value: u?.city || "", list: "city-list" });
     const dept = h("input", { class: "input", value: u?.department || "" });
     const code = h("input", { class: "input", value: u?.employee_code || "" });
+    const manager = h("select", { class: "input" }, h("option", { value: "" }, "Not set"),
+      users.filter((m) => m.id !== u?.id && (m.is_active || m.id === u?.manager_id)).sort((a, b) => a.name.localeCompare(b.name))
+        .map((m) => h("option", { value: m.id, selected: u?.manager_id === m.id }, `${m.name} (${m.email})${m.is_active ? "" : ", deactivated"}`)));
+    let heads = !!u?.heads_department;
     const role = h("select", { class: "input" }, h("option", { value: "employee", selected: u?.role !== "admin" }, "Employee"), h("option", { value: "admin", selected: u?.role === "admin" }, "HR admin"));
     const err = h("div");
     const body = [h("div", { class: "grid-2" }, field("Full name", name), field("Work email", email)),
       h("div", { class: "grid-2" }, field("Grade", grade), field("Base city", city, "Decides the city tier")),
-      h("div", { class: "grid-2" }, field("Department", dept), field("Employee code", code)), field("Access", role), err];
+      h("div", { class: "grid-2" }, field("Department", dept), field("Employee code", code)),
+      h("div", { class: "grid-2" }, field("Manager", manager, "Decides on their claims before HR"), field("Access", role)),
+      switchEl("Heads this department (decides on late claims)", heads, (v) => { heads = v; }), err];
     const actions = [{ label: "Cancel", value: null }];
     if (u && u.id !== S.user.id) actions.unshift({ label: u.is_active ? "Deactivate" : "Reactivate", kind: u.is_active ? "danger" : "", onClick: async () => {
       try { await api.patch(`/api/admin/users/${u.id}`, { is_active: !u.is_active }); toast(u.is_active ? "Account deactivated and signed out" : "Account reactivated", "ok"); return true; }
       catch (e) { errorBox(err, e.message); return false; } } });
     actions.push({ label: u ? "Save" : "Create and get invite link", kind: "primary", submit: true, onClick: async () => {
-      const payload = { name: name.value, grade: grade.value || null, city: city.value || null, department: dept.value || null, employee_code: code.value || null, role: role.value };
+      const payload = { name: name.value, grade: grade.value || null, city: city.value || null, department: dept.value || null, employee_code: code.value || null, role: role.value,
+        manager_id: manager.value ? Number(manager.value) : null, heads_department: heads };
       try {
         if (u) { await api.patch(`/api/admin/users/${u.id}`, payload); toast("Employee updated", "ok"); return true; }
         const r = await api.post("/api/admin/users", { ...payload, email: email.value });

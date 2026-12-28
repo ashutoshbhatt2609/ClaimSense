@@ -53,6 +53,8 @@ class UserIn(BaseModel):
     city: str | None = Field(None, max_length=80)
     department: str | None = Field(None, max_length=80)
     employee_code: str | None = Field(None, max_length=40)
+    manager_id: int | None = None
+    heads_department: bool = False
 
     _v_email = field_validator("email")(_email)
 
@@ -64,6 +66,8 @@ class UserPatch(BaseModel):
     city: str | None = Field(None, max_length=80)
     department: str | None = Field(None, max_length=80)
     employee_code: str | None = Field(None, max_length=40)
+    manager_id: int | None = None
+    heads_department: bool | None = None
     is_active: bool | None = None
 
 

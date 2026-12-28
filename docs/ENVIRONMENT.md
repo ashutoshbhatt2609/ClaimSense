@@ -40,7 +40,7 @@ Set both Google values or neither. Only people HR has added (invited or imported
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CACHE_BACKEND` | `memory` (Render: `redis`) | `redis` shares the answer cache and rate limits across processes and instances |
+| `CACHE_BACKEND` | `memory` (Render: `redis`) | `redis` shares the answer cache and rate limits across processes and instances. `memory` keeps a week of answers in the database, so they survive a restart |
 | `REDIS_URL` | — (Render: auto from `claimsense-cache`) | Any Redis or Valkey URL (`redis://` or `rediss://`) |
 | `WEB_CONCURRENCY` | `2` | Worker processes per instance. Chat memory is in the database, so any number is safe |
 | `THREADPOOL_SIZE` | `64` | Requests handled at once per process |
@@ -66,6 +66,9 @@ Set both Google values or neither. Only people HR has added (invited or imported
 | `LLM_FALLBACK_NAME` | `backup` | Name shown to HR in Cost optimisation → Runtime |
 | `FALLBACK_MODEL_LITE` / `FALLBACK_MODEL_STRONG` | empty | The backup's model for simple and hard questions (strong defaults to lite). Required when `LLM_FALLBACK_URL` is set |
 | `PRICE_FALLBACK_LITE_IN/_OUT`, `PRICE_FALLBACK_STRONG_IN/_OUT` | `0.15` / `0.60` | Backup prices in USD per 1M tokens, so answers it writes are costed exactly |
+| `CLAIM_DEADLINE_DAYS` | `30` | Claims older than this need a reason and go to the department head |
+| `DECLARATION_MAX_INR` / `DECLARATIONS_PER_QUARTER` | `1000` / `2` | Lost-receipt claims: the most each may be, and how many an employee may send per calendar quarter |
+| `RECEIPT_READING` | `0` | `1` lets employees fill the claim form from a receipt photo or PDF. The file is sent to Gemini unmasked, so check your data agreement first. Needs `LLM_PROVIDER=gemini` (with `GEMINI_API_KEY`) or `vertex` |
 | `LLM_HEDGE_MS` | `0` | If set (e.g. `2500`), a request the primary hasn't answered within this many ms is also sent to the backup and the first good reply wins. Costs a little more; cuts slow answers |
 | `CHAT_RETENTION_DAYS` | `0` (free Render image and production Blueprint: `90`) | Delete chats with no activity for this many days (e.g. `90`) and anonymise their cost-log rows; checked at start and every 6 hours. `0` = keep until the employee or HR deletes them. Employees can always download or delete their own data from the account menu |
 | `METRICS_TOKEN` | empty | Turns on `/metrics` (Prometheus format) for scrapers that send `Authorization: Bearer <token>`. At least 24 random characters; set it yourself. Empty = `/metrics` is off in production (open in development) |
@@ -81,7 +84,7 @@ Set both Google values or neither. Only people HR has added (invited or imported
 | `LLM_ANNOTATION` | `1` | Let the model help tag uploaded documents (counted as ingestion cost) |
 | `EMBEDDER` / `RERANKER` | `auto` | `hash` / `lexical` are the free local fallbacks. `bge` / `cross` need `requirements-full.txt` |
 | `VECTOR_BACKEND` / `QDRANT_URL` | `memory` | `qdrant` for very large policy libraries |
-| `CACHE_THRESHOLD` | `0.86` | How similar a question must be to reuse a cached answer |
+| `CACHE_THRESHOLD` | `0.86` | How similar a question must be to reuse a cached answer. Its words and numbers must also match, apart from filler such as "the" or "please" |
 | `REFUSE_BELOW` | `0.34` | If less than this share of the question's words (rare words count for more) appear in the matched clauses, the assistant says it does not know |
 
 ## 5. Larger and multi-company deployments (all optional, all off by default)

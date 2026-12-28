@@ -24,6 +24,8 @@ class User(Base):
     department: Mapped[str | None] = mapped_column(String(80), nullable=True)
     grade: Mapped[str | None] = mapped_column(String(16), nullable=True)
     city: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    manager_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)    # approves their claims first
+    heads_department: Mapped[bool | None] = mapped_column(Boolean, nullable=True)            # head of `department`
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     google_sub: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)   # linked Google account
     sso_sub: Mapped[str | None] = mapped_column(String(300), nullable=True, unique=True)     # "<issuer>|<subject>" (company SSO)
@@ -431,7 +433,29 @@ class ExpenseBill(Base):
     priority: Mapped[str | None] = mapped_column(String(8))
     receipt: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
     status: Mapped[str] = mapped_column(String(12), default="pending")
-    reviewer: Mapped[str | None] = mapped_column(String(254))
+    reviewer: Mapped[str | None] = mapped_column(String(254))                 # who gave the final yes or no
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    decided_step: Mapped[str | None] = mapped_column(String(12))              # manager | head | hr
+    manager_by: Mapped[str | None] = mapped_column(String(254))
+    manager_at: Mapped[datetime | None] = mapped_column(DateTime)
+    head_by: Mapped[str | None] = mapped_column(String(254))
+    head_at: Mapped[datetime | None] = mapped_column(DateTime)
+    nights: Mapped[int | None] = mapped_column(Integer)
+    vendor: Mapped[str | None] = mapped_column(String(120))
+    late_reason: Mapped[str | None] = mapped_column(Text)                     # set = sent after the deadline
+    declaration: Mapped[str | None] = mapped_column(Text)                     # set = lost receipt, no file
+
+
+class SavedAnswer(Base):
+    """The answer cache on disk, so a restart does not empty it (only used with CACHE_BACKEND=memory). The question
+    itself is not kept, only its hash: chat text must not outlive a chat the employee deletes."""
+    __tablename__ = "saved_answers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    scope: Mapped[str] = mapped_column(String(255), index=True)
+    digest: Mapped[str] = mapped_column(String(64))
+    embedder: Mapped[str] = mapped_column(String(40))
+    entry: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
 
 
 class TeamAllowance(Base):

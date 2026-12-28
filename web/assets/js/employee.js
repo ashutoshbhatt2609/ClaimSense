@@ -201,7 +201,7 @@ const STAGES = { received: "Reading your question…", searching: "Searching the
 
 // Ask over server-sent events: progress while it works, then the verified answer. Returns null if streaming is
 // not available (old browser, a proxy that buffers), so the caller can use the plain endpoint instead.
-async function askStreaming(q, onStage) {
+async function askStreaming(q, onStage, onClause) {
   if (!window.ReadableStream || !window.TextDecoder) return null;
   let res;
   try { res = await api.post("/api/chat/stream", { message: q, conversation_id: state.conv }, { raw: true }); }
@@ -225,6 +225,7 @@ async function askStreaming(q, onStage) {
       if (!ev || data === undefined) continue;          // keep-alive comments
       const d = JSON.parse(data);
       if (ev === "stage") onStage(d);
+      else if (ev === "clause") onClause(d);
       else if (ev === "answer") return d;
       else if (ev === "error") throw new Error(d.detail);
     }
@@ -256,7 +257,11 @@ async function send(text) {
   log.scrollTop = log.scrollHeight;
   try {
     let streamed = true;
-    let r = await askStreaming(q, (d) => { if (STAGES[d.stage]) stage.textContent = STAGES[d.stage]; });
+    let r = await askStreaming(q, (d) => { if (STAGES[d.stage]) stage.textContent = STAGES[d.stage]; }, (c) => {
+      typing.prepend(h("div", { class: "bubble found" }, h("span", { class: "small muted" }, "Found in the policy. Your answer is being written."),
+        h("b", {}, `${c.id} · ${c.title}`), h("p", {}, c.text)));
+      log.scrollTop = log.scrollHeight;
+    });
     if (!r) { streamed = false; r = await api.post("/api/chat", { message: q, conversation_id: state.conv }); }
     typing.remove();
     if (r.redacted?.length) {                // show exactly what was processed and stored

@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import threading
 from contextlib import contextmanager
 from collections import OrderedDict
+from datetime import timedelta
 
 import numpy as np
 
@@ -77,6 +79,22 @@ def _norm(q: str) -> str:
     return " ".join(q.lower().split())
 
 
+# Words that never change what is being asked. Everything else does: "2 hour" and "9 hour", "before" and "after",
+# "can" and "must", "not". Keep this list short: a word missing from it costs one model call, a wrong one a wrong answer.
+_FILLER = {"a", "an", "the", "my", "please", "kindly", "hi", "hello", "hey"}
+
+
+def fingerprint(question: str) -> str:
+    """Equal for two questions only if they have the same words and numbers in the same order, leaving out filler.
+    A hash, because the question itself is not kept with a cached answer. Works in any language."""
+    q = _norm(question).replace("\u2019", "'")
+    q = re.sub(r"(?<=\d),(?=\d)", "", q)                                      # 1,000 is 1000
+    q = q.replace("can't", "can not").replace("cannot", "can not").replace("won't", "will not").replace("n't", " not")
+    q = re.sub(r"\b(what|who|where|when|how)'s\b", r"\1 is", q)
+    words = [w.strip(".,;:!?\"'()") for w in q.split()]
+    return hashlib.sha1(" ".join(w for w in words if w and w not in _FILLER).encode()).hexdigest()[:16]
+
+
 class Flights:
     """One model call for identical questions asked at the same moment; the others wait and read the cached answer."""
 
@@ -111,6 +129,9 @@ class SemanticCache:
     That is what stops a cached "₹1,000 cap" for a Bengaluru employee leaking to a Mysuru employee,
     and what makes a policy upload invalidate the cache automatically.
 
+    Inside a scope, similar text is not enough: "a 2 hour flight" and "a 9 hour flight" are 0.996 alike. An answer
+    is reused only if the questions also have the same fingerprint.
+
     Scales with traffic: an exact repeat is one key lookup; a near-duplicate is one matrix-vector product against
     a local mirror of the scope. The mirror is kept in step with Redis through a per-scope version counter, so each
     process only downloads entries it has not seen yet (never the whole list per question).
@@ -118,9 +139,13 @@ class SemanticCache:
 
     MAX_PER_SCOPE = 2000
     MIRROR_SCOPES = 256          # scopes kept in memory per process (least recently used are dropped)
+    KEEP_DAYS = 7
+    MAX_RESTORED = 2000
 
-    def __init__(self, kv, threshold: float):
-        self.kv, self.threshold = kv, threshold
+    def __init__(self, kv, threshold: float, db=None, embedder: str = ""):
+        """`db`: also write answers to the database, so an in-memory cache can be refilled after a restart.
+        Not needed with Redis, which outlives the app."""
+        self.kv, self.threshold, self.db, self.embedder = kv, threshold, db, embedder
         self._mirror: OrderedDict[str, dict] = OrderedDict()
         self._lock = threading.Lock()
 
@@ -142,7 +167,7 @@ class SemanticCache:
             seen = m["ver"] if m is not None else 0
             new = ver - seen
             if m is None or new <= 0 or new > self.MAX_PER_SCOPE:      # first look, reset, or too far behind
-                raw, m = self.kv.lrange(scope, 0, -1), {"vecs": None, "payloads": []}
+                raw, m = self.kv.lrange(scope, 0, -1), {"vecs": None, "payloads": [], "prints": []}
             else:
                 raw = self.kv.lrange(scope, -new, -1)
             entries = [json.loads(r) for r in raw]
@@ -150,8 +175,10 @@ class SemanticCache:
                 add = np.asarray([e["v"] for e in entries], dtype=np.float32)
                 m["vecs"] = add if m["vecs"] is None else np.vstack([m["vecs"], add])
                 m["payloads"] += [e["p"] for e in entries]
+                m["prints"] += [e.get("f") for e in entries]     # none on answers saved by an older version
                 if len(m["payloads"]) > self.MAX_PER_SCOPE:
-                    m["vecs"], m["payloads"] = m["vecs"][-self.MAX_PER_SCOPE:], m["payloads"][-self.MAX_PER_SCOPE:]
+                    for part in ("vecs", "payloads", "prints"):
+                        m[part] = m[part][-self.MAX_PER_SCOPE:]
             m["ver"] = ver
             self._mirror[scope] = m
             self._mirror.move_to_end(scope)
@@ -159,27 +186,62 @@ class SemanticCache:
                 self._mirror.popitem(last=False)
             return m
 
-    def lookup(self, scope: str, qvec: np.ndarray, question: str | None = None):
-        if question:
-            raw = self.kv.get(self._exact_key(scope, question))
-            if raw:
-                return {"p": json.loads(raw)}, 1.0
+    def lookup(self, scope: str, qvec: np.ndarray, question: str):
+        raw = self.kv.get(self._exact_key(scope, question))
+        if raw:
+            return {"p": json.loads(raw)}, 1.0
         m = self._sync(scope)
-        if m["vecs"] is None or not len(m["payloads"]):
+        wanted = fingerprint(question)
+        same = [i for i, f in enumerate(m["prints"]) if f == wanted]
+        if not same:
             return None, 0.0
-        sims = m["vecs"] @ qvec.astype(np.float32)
-        i = int(np.argmax(sims))
-        best_sim = float(sims[i])
+        sims = m["vecs"][same] @ qvec.astype(np.float32)
+        best = int(np.argmax(sims))
+        i, best_sim = same[best], float(sims[best])
         if best_sim >= self.threshold:
             return {"p": m["payloads"][i]}, best_sim
         return None, best_sim
 
-    def store(self, scope: str, qvec: np.ndarray, question: str, payload: dict) -> None:
-        entry = json.dumps({"v": [round(float(x), 5) for x in qvec], "q": question, "p": payload})
-        self.kv.set(self._exact_key(scope, question), json.dumps(payload), ex=7 * 86400)
+    def store(self, scope: str, qvec: np.ndarray, question: str, payload: dict, db=None) -> None:
+        """Pass the request's session as `db` to save the answer together with the rest of the turn."""
+        entry = json.dumps({"v": [round(float(x), 5) for x in qvec], "f": fingerprint(question), "p": payload})
+        key = self._exact_key(scope, question)
+        self._put(scope, key, entry, payload)
+        if self.db is None or not scope.startswith("live:"):
+            return
+        from ..models import SavedAnswer
+
+        row = SavedAnswer(scope=scope, digest=key.rsplit(":", 1)[-1], embedder=self.embedder, entry=entry)
+        if db is not None:
+            db.add(row)
+            return
+        with self.db.session() as s:
+            s.add(row)
+
+    def _put(self, scope: str, key: str, entry: str, payload: dict) -> None:
+        self.kv.set(key, json.dumps(payload), ex=self.KEEP_DAYS * 86400)
         self.kv.rpush(scope, entry)
         self.kv.ltrim(scope, -self.MAX_PER_SCOPE, -1)
         self.kv.incr(f"{scope}:ver")          # after the push: readers that see the new version find the entry
+
+    def restore(self, version: str) -> int:
+        """At start: put back this policy version's answers from the last week. Returns how many."""
+        if self.db is None:
+            return 0
+        from sqlalchemy import select
+
+        from ..db import utcnow
+        from ..models import SavedAnswer
+
+        with self.db.session() as s:
+            rows = s.execute(select(SavedAnswer.scope, SavedAnswer.digest, SavedAnswer.entry).where(
+                SavedAnswer.scope.startswith(f"live:cache:{version}:", autoescape=True),
+                SavedAnswer.embedder == self.embedder,
+                SavedAnswer.created_at >= utcnow() - timedelta(days=self.KEEP_DAYS))
+                .order_by(SavedAnswer.id.desc()).limit(self.MAX_RESTORED)).all()
+        for scope, digest, entry in reversed(rows):
+            self._put(scope, f"{scope}:q:{digest}", entry, json.loads(entry)["p"])
+        return len(rows)
 
 
 class Sessions:
