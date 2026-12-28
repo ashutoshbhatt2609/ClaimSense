@@ -420,6 +420,7 @@ class ExpenseBill(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     employee: Mapped[str] = mapped_column(String(254))
     team: Mapped[str] = mapped_column(String(80))
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime, default=utcnow)
     spent_on: Mapped[str] = mapped_column(String(10), index=True)
     category: Mapped[str] = mapped_column(String(80))
     paise: Mapped[int] = mapped_column(Integer)

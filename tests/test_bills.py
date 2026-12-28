@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from io import BytesIO
 
 from openpyxl import load_workbook
@@ -7,12 +8,14 @@ def test_receipt_to_monthly_report(employee_api, admin_api):
     emp, hr = employee_api, admin_api
     fields = {"spent_on": "2025-02-12", "amount": "3700.25", "category": "hotel", "city": "Mumbai"}
     file = {"receipt": ("invoice.pdf", b"%PDF-example", "application/pdf")}
+    before_submission = datetime.now(timezone.utc)
     bill = emp.post("/api/bills", data=fields, files=file)
     assert bill.status_code == 200, bill.text
     ident = bill.json()["id"]
     assert emp.post("/api/bills", data=fields, files=file).status_code == 409
     path = "/api/bills?month=2025-02"
     item = hr.get(path).json()["bills"][0]
+    assert before_submission <= datetime.fromisoformat(item["submitted_at"]) <= datetime.now(timezone.utc)
     assert "Above nightly cap" in item["check"]
     assert emp.get(f"/api/bills/{ident}/receipt").content == b"%PDF-example"
     assert emp.post(f"/api/bills/{ident}/decision?status=approved").status_code == 403

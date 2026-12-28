@@ -1,6 +1,6 @@
 """Employee receipts and HR's monthly review."""
 import hashlib
-from datetime import date
+from datetime import date, timezone
 from decimal import Decimal
 from io import BytesIO
 from typing import Annotated, Literal
@@ -40,7 +40,7 @@ def check_limit(snap, user, category, city, amount):
 
 @router.post("")
 def submit(request: Request, spent_on: Annotated[date, Form()], amount: Annotated[Decimal, Form(gt=0, le=10000000, decimal_places=2)],
-           category: Annotated[Literal["hotel", "other"], Form()], receipt: Annotated[UploadFile, File()],
+           category: Annotated[Literal["hotel", "lodging", "travel", "meals", "medical", "office", "other"], Form()], receipt: Annotated[UploadFile, File()],
            city: Annotated[str, Form(max_length=80)] = "", user: User = Depends(current_user), s: Session = Depends(get_db)):
     if spent_on > date.today():
         raise HTTPException(422, "Expense date is in the future")
@@ -65,14 +65,15 @@ def submit(request: Request, spent_on: Annotated[date, Form()], amount: Annotate
 
 
 def monthly(month, user, s):
-    q = select(ExpenseBill).options(defer(ExpenseBill.receipt))
+    q = select(ExpenseBill, User.grade).outerjoin(User, ExpenseBill.user_id == User.id).options(defer(ExpenseBill.receipt))
     if month:
         q = q.where(ExpenseBill.spent_on.startswith(month + "-"))
     if user.role != "admin":
         q = q.where(ExpenseBill.user_id == user.id)
-    rows = s.scalars(q.order_by(ExpenseBill.spent_on, ExpenseBill.id)).all()
-    return [{field: getattr(b, field) for field in ("id", "employee", "team", "spent_on", "category", "paise",
-                                                     "check", "version", "status", "reviewer", "priority")} for b in rows]
+    rows = s.execute(q.order_by(ExpenseBill.spent_on, ExpenseBill.id)).all()
+    return [{"grade": grade, "submitted_at": b.submitted_at.replace(tzinfo=timezone.utc).isoformat() if b.submitted_at else None,
+             **{field: getattr(b, field) for field in ("id", "employee", "team", "spent_on", "category", "paise",
+                                                     "check", "version", "status", "reviewer", "priority")}} for b, grade in rows]
 
 
 def team_totals(month, rows, s):
