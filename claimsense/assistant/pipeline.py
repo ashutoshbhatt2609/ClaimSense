@@ -235,6 +235,8 @@ class Assistant:
                 via = getattr(res, "provider", None)
                 if via and via != self.s.llm_provider:
                     reason = f"{reason}; answered by backup provider {via}"
+                else:
+                    reason = f"{reason}; answered by provider {via or self.s.llm_provider}"
                 return res, model, reason
             except QuotaExceeded as e:                   # quotas are per model, so the other one may have room
                 log.warning("%s", e)

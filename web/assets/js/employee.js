@@ -122,7 +122,7 @@ function newConversation() {
 function renderWelcome() {
   clear(log);
   const first = state.user.name.split(" ")[0];
-  log.append(h("div", { class: "welcome" }, logo(),
+  log.append(h("div", { class: "welcome" },
     h("h1", {}, `Hi ${first}, what would you like to know?`),
     h("p", {}, "Ask about reimbursement limits, what you can claim, documents you need or how the claim process works. Answers are tailored to your grade and city."),
     h("div", { class: "chips", style: { justifyContent: "center" } },
@@ -317,7 +317,6 @@ async function renderPanel() {
 }
 
 function renderLimits(results, ent, preview) {
-  clear($("#kb-badge")).append(h("span", { class: "badge ok", title: "Published policy version" }, `Policy version ${ent.kb_version}`));
   const box = h("div", { class: "card stack limits-card", style: { gap: "10px" } },
     h("div", { class: "row" }, h("h3", {}, preview ? `Limits in ${ent.city}` : "Your entitlements"), h("span", { class: "spacer" }),
       h("span", { class: "badge accent plain" }, `${ent.groups.reduce((n, g) => n + g.items.filter((i) => i.eligible).length, 0)} limits`)),

@@ -43,7 +43,7 @@ function shell() {
   $("#side-search").append(svg("search"), search);
   $("#side-foot").append(h("a", { class: "btn", href: "/app", style: { width: "100%" } }, svg("chat"), "Employee view"));
   const today = $("#topline");
-  today.append(h("div", { class: "date" }, svg("sun"), longDate()), h("span", { id: "kb-chip" }));
+  today.append(h("div", { class: "date" }, longDate()));
   window.addEventListener("hashchange", route);
   // unread badges: new messages in channels and HR desk threads, announcements posted by other admins
   S.summary = watchSummary((s) => {
@@ -118,16 +118,11 @@ function header(title, lead, ...actions) {
 async function refreshKb() {
   // Background refresh: if the server is briefly unreachable, keep showing the last known state.
   try { S.kb = await api.get("/api/admin/kb"); } catch { return; }
-  const chip = clear($("#kb-chip"));
-  if (S.kb.active) chip.append(h("span", { class: "badge ok", title: "Version employees are answered from" }, `Live · ${S.kb.active.version} · ${S.kb.active.clauses} clauses`));
   const bar = clear($("#pubbar"));
-  if (!S.kb.pending) return;
-  const d = S.kb.draft;
-  bar.append(h("div", { class: "pubbar", role: "status" }, svg("info"),
-    h("span", {}, h("b", {}, "Unpublished changes. "),
-      `The draft has ${d.clauses} clauses from ${d.documents} document${d.documents === 1 ? "" : "s"}. Employees keep seeing ${S.kb.active ? "version " + S.kb.active.version : "nothing"} until you publish.`),
-    h("span", { class: "spacer" }),
-    h("button", { class: "btn sm primary", onclick: publishDialog }, "Review and publish")));
+  if (S.kb.pending && location.hash === "#documents") {
+    bar.append(h("button", {class: "btn sm", onclick: publishDialog}, "Review and publish draft"));
+  }
+
 }
 
 async function publishDialog() {
@@ -208,7 +203,6 @@ async function overview(page) {
           h("span", { class: "big-count", title: "Recent answers served from the semantic cache" }, hits, h("span", {}, `/${st.recent.length}`)),
           h("span", { class: "small muted", style: { flexBasis: "100%", textAlign: "right", marginTop: "-6px" } }, "from cache")),
         h("div", { class: "feed", style: { paddingBottom: "10px" } }, st.recent.slice(0, 5).map((t) => h("div", { class: "feed-row" },
-          h("span", { class: `ico ${t.cache_hit ? "hit" : ""}`, title: t.cache_hit ? "cache hit" : t.model }, svg(t.cache_hit ? "bolt" : t.model === "none" ? "info" : "chat")),
           h("div", { class: "txt" }, h("b", { title: t.question }, t.question), h("span", {}, `${OUTCOME[t.outcome]?.[1] || t.outcome} · ${when(t.ts)}`)),
           h("div", { class: "amt" }, inr(t.total, 4), h("span", {}, `${Math.round(t.latency_ms)} ms`))))))));
     body.append(h("div", { class: "cols three" },
@@ -223,12 +217,11 @@ async function overview(page) {
           h("p", { class: "small muted" }, "Clarifying questions and out-of-scope refusals cost no model call.")))));
     body.append(h("div", { class: "card" }, h("div", { class: "card-h" }, h("h2", {}, "Answer log"), h("span", { class: "small muted" }, "refreshes every 5 seconds")),
       h("div", { class: "table-wrap" }, h("table", { class: "table" },
-        h("thead", {}, h("tr", {}, ["Question", "Outcome", "Model", "Route", "Cost", "Latency", "When"].map((x, i) => h("th", { class: i >= 4 && i < 6 ? "r" : "" }, x)))),
+        h("thead", {}, h("tr", {}, ["Question", "Outcome", "Source", "Cost", "Latency", "When"].map((x, i) => h("th", { class: i >= 3 && i < 5 ? "r" : "" }, x)))),
         h("tbody", {}, st.recent.map((t) => h("tr", {},
           h("td", { class: "clip", title: t.question }, t.question),
           h("td", {}, badge(...(OUTCOME[t.outcome] || ["", t.outcome]))),
-          h("td", { class: "small" }, t.cache_hit ? badge("accent", "cache") : t.model === "none" ? h("span", { class: "muted" }, "none") : t.model),
-          h("td", { class: "small muted clip", title: t.route_reason }, t.route_reason),
+          h("td", { class: "small muted", title: t.route_reason }, answerSource(t)),
           h("td", { class: "r mono" }, inr(t.total, 4)), h("td", { class: "r mono" }, `${Math.round(t.latency_ms)} ms`),
           h("td", { class: "small muted" }, when(t.ts)))))))));
   }
@@ -238,7 +231,19 @@ async function overview(page) {
   S.timer = setInterval(() => { if (mine === S.routeToken && !document.hidden) draw().catch(() => {}); }, 5000);
 }
 const kpi = (v, l, d, hl) => h("div", { class: `card kpi ${hl ? "hl" : ""}` }, h("div", { class: "v" }, v), h("div", { class: "l" }, l), d ? h("div", { class: "d" }, d) : null);
-const badge = (kind, text) => h("span", { class: `badge ${kind}` }, text);
+function answerSource(turn) {
+  if (turn.cache_hit) return "Saved answer";
+  if (turn.model === "extractive") return "Quoted from policy";
+  if (turn.model === "rules") return "Policy rule";
+  if (turn.model === "none") return "Built-in reply";
+  if ((turn.outcome || turn.type) === "fallback") return "Unconfirmed";
+  const provider = /answered by (?:backup )?provider ([\w-]+)/i.exec(turn.route_reason || "")?.[1];
+  return ({gemini: "Answered by Gemini", groq: "Answered by Groq", mock: "Test response",
+           vertex: "Answered by Vertex AI", selfhosted: "Self-hosted model"})[provider] || "Model response";
+}
+const badge = (kind, text) => text === "Answered"
+  ? h("span", {class: "answered-status"}, h("span", {"aria-hidden": "true"}, "✓"), " Answered")
+  : h("span", { class: `badge ${kind}` }, text);
 function bar(label, frac, val, kind = "") {
   return h("div", { class: "bar" }, h("span", { class: "clip", title: label }, label),
     h("div", { class: "track" }, h("div", { class: `fill ${kind}`, style: { width: `${Math.max(0.5, Math.min(1, frac) * 100)}%` } })),
@@ -739,7 +744,7 @@ async function consolePage(page) {
       h("div", { class: "row wrap" }, badge(...(OUTCOME[r.type] || ["", r.type])), r.cache_hit ? badge("ok", "cache hit") : null,
         h("span", { class: "badge" }, r.model), h("span", { class: "badge" }, `${Math.round(r.latency_ms)} ms`)),
       h("dl", { class: "kv" },
-        h("dt", {}, "Why this model"), h("dd", {}, r.route_reason),
+        h("dt", {}, "Source"), h("dd", {title: r.route_reason}, answerSource(r)),
         h("dt", {}, "Standalone question"), h("dd", {}, r.standalone),
         h("dt", {}, "Profile used"), h("dd", {}, `${r.profile.grade || "grade unknown"} · ${r.profile.city || "city unknown"}${r.profile.tier ? " (" + r.profile.tier + ")" : ""}`),
         h("dt", {}, "Tokens"), h("dd", {}, `${num(r.tokens.prompt)} in · ${num(r.tokens.output)} out · ${r.tokens.calls} call${r.tokens.calls === 1 ? "" : "s"}`),
