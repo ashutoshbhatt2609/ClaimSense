@@ -104,3 +104,8 @@
 .decide-box li b { font-weight: 600; }
 .lv-reason p { margin: 2px 0 0; }
 .lv-facts { display: grid; gap: 4px; margin: 0; padding: 0 0 0 18px; color: var(--ink-2); }
+
+/* ---------- HR's Claims and Leave requests start under the date and fill the page, like the other HR pages ---------- */
+.page > .claims { max-width: none; margin: 0; padding: 0; }
+.page > .claims > :is(h1, h2, p), .page > .claims > section > :is(h2, p) { padding-left: 6px; }
+.page > .lv-page { max-width: none; }
