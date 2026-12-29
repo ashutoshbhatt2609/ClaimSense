@@ -5,6 +5,18 @@ const categories = {
   travel: "Travel & transport", meals: "Meals", medical: "Medical", office: "Office expenses"
 };
 
+// HR reads the receipt in a box over the page, without downloading it.
+function viewReceipt(b) {
+  const src = `/api/bills/${b.id}/receipt?view=true`, name = `Receipt for claim ${b.id}`;
+  const box = h("div", {class:"receipt-view", tabindex:"0"});
+  const instead = (why) => box.replaceChildren(h("p", {}, `${why} You can download it below.`));
+  if (b.receipt_type !== "application/pdf") box.append(h("img", {src, alt:name, onerror:() => instead("This picture could not be shown.")}));
+  else if (navigator.pdfViewerEnabled === false) instead("This browser cannot show a PDF inside the page.");
+  else box.append(h("iframe", {src:src + "#toolbar=0&navpanes=0&view=FitH", title:name}));
+  return modal({title:name, body:box, wide:true, actions:[
+    {label:"Download", onClick:() => { location.assign(`/api/bills/${b.id}/receipt`); return false; }}]});
+}
+
 function bandRank(grade) {
   const match = /^B([1-9]\d*)$/i.exec((grade || "").trim());
   return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
@@ -280,7 +292,9 @@ export async function mountClaims(target, user, personal = false) {
       aiCheck(b, money),
       b.late_reason && !deciding ? h("p", {class:"small"}, h("b", {}, "Late because: "), b.late_reason) : null,
       b.declaration && deciding ? null : b.declaration ? h("p", {class:"small"}, h("b", {}, "No receipt. Employee's statement: "), b.declaration)
-        : b.has_receipt ? h("a", {class:"small", href:`/api/bills/${b.id}/receipt`}, "Download receipt") : null);
+        : b.has_receipt ? h("div", {class:"row wrap receipt-links"},
+          admin ? h("button", {type:"button", class:"btn sm", onclick:() => viewReceipt(b)}, "View receipt") : null,
+          h("a", {class:"small", href:`/api/bills/${b.id}/receipt`}, "Download receipt")) : null);
     if (admin && open && own) card.append(h("p", {class:"alert"}, "This is your own claim, so another person in HR has to approve or reject it."));
     const row = h("div", {class:"row wrap"});
     if (b.can_decide) row.append(

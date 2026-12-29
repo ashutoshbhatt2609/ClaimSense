@@ -61,6 +61,7 @@ def test_hr_is_the_only_approver(org):
     assert states(mine(asha)[0]) == [("submitted", "done"), ("hr", "current")] and not mine(asha)[0]["can_decide"]
     assert vikram.post(decide + "approved").status_code == 403 and asha.post(decide + "approved").status_code == 403
     assert vikram.get(f"/api/bills/{ident}/receipt").status_code == 404
+    assert vikram.get(f"/api/bills/{ident}/receipt?view=true").status_code == 404
     assert next(b for b in mine(hr) if b["id"] == ident)["can_decide"]
     assert hr.post(decide + "approved").json() == {"status": "approved"}
     assert hr.post(decide + "rejected").status_code == 409                    # once only

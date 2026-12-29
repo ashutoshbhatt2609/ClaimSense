@@ -152,6 +152,7 @@ def claim_rows(q, user, s, digests=None) -> list[dict]:
             digests[b.id] = b.digest
         out.append({**{f: getattr(b, f) for f in FIELDS}, "grade": owner.grade if owner else None,
                     "submitted_at": claims.iso(b.submitted_at), "has_receipt": bool(b.mime),
+                    "receipt_type": b.mime,
                     "steps": claims.steps(b),
                     "ai_check": b.ai_check if user.role == "admin" and b.user_id != user.id else None,
                     "can_decide": b.status == "pending" and user.role == "admin" and b.user_id != user.id})
@@ -269,13 +270,16 @@ def decide(bill_id: int, status: Literal["approved", "rejected"], request: Reque
 
 
 @router.get("/{bill_id}/receipt")
-def download(bill_id: int, user: User = Depends(current_user), s: Session = Depends(get_db)):
+def download(bill_id: int, view: bool = False, user: User = Depends(current_user), s: Session = Depends(get_db)):
     b = s.get(ExpenseBill, bill_id)
     if b is None or not b.mime or (user.role != "admin" and b.user_id != user.id):
         raise HTTPException(404, "Receipt unavailable")
     ext = {"application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png"}[b.mime]
-    return Response(b.receipt, media_type=b.mime, headers={"Content-Disposition": f'attachment; filename="receipt-{b.id}.{ext}"',
-                    "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+    headers = {"Content-Disposition": f'{"inline" if view else "attachment"}; filename="receipt-{b.id}.{ext}"',
+               "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+    if view:                       # shown in a box on our own claims page, and still never on another site
+        headers |= {"X-Frame-Options": "SAMEORIGIN", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'self'"}
+    return Response(b.receipt, media_type=b.mime, headers=headers)
 
 
 @router.get("/excel")

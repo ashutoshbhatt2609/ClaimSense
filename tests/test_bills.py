@@ -19,6 +19,11 @@ def test_receipt_to_monthly_report(employee_api, admin_api):
     assert before_submission <= datetime.fromisoformat(item["submitted_at"]) <= datetime.now(timezone.utc)
     assert "Above nightly cap" in item["check"]
     assert emp.get(f"/api/bills/{ident}/receipt").content == b"%PDF-example"
+    saved, shown = hr.get(f"/api/bills/{ident}/receipt"), hr.get(f"/api/bills/{ident}/receipt?view=true")
+    assert saved.headers["content-disposition"].startswith("attachment") and saved.headers["x-frame-options"] == "DENY"
+    assert shown.headers["content-disposition"].startswith("inline") and shown.headers["x-frame-options"] == "SAMEORIGIN"
+    assert "frame-ancestors 'self'" in shown.headers["content-security-policy"] and shown.content == saved.content
+    assert item["receipt_type"] == "application/pdf"
     assert emp.post(f"/api/bills/{ident}/decision?status=approved").status_code == 403
     priority = f"/api/bills/{ident}/priority?priority=high"
     assert emp.put(priority, json={}).status_code == 403
