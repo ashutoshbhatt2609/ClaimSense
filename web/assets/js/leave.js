@@ -1,4 +1,4 @@
-// Leave requests. An employee asks from the Newsletter page, next to the holidays; a person in HR approves or rejects.
+// Leave requests. An employee asks from the Leave section; a person in HR approves or rejects.
 // No model is involved, and everything people typed is rendered as text, never as HTML.
 import { api, clear, confirmBox, dateTime, field, h, loader, modal, svg, toast } from "./core.js";
 
@@ -28,9 +28,10 @@ function leftOut(skipped) {
 const badge = (r) => h("span", { class: `badge ${STATUS[r.status]?.[0] || ""}` }, STATUS[r.status]?.[1] || r.status);
 const empty = (title, text) => h("div", { class: "lv-empty" }, h("span", { class: "ico" }, svg("calendar")), h("b", {}, title), h("p", { class: "muted" }, text));
 
-// ---------------------------------------------------------------- employee: the card on the Newsletter page
-export function leaveSection() {
-  const box = h("section", { class: "card lv", "aria-label": "Your leave" }, loader());
+// ---------------------------------------------------------------- employee: the Leave section
+export async function mountLeave(root) {
+  const box = h("div", { class: "lv-page lv-mine" }, loader());
+  clear(root).append(box);
   let open = false;
 
   async function load(arrived) {
@@ -38,25 +39,26 @@ export function leaveSection() {
     const used = Object.entries(data.approved_days).filter(([, n]) => n);
     const total = used.reduce((sum, [, n]) => sum + n, 0);
     const summary = total ? `Approved in ${data.year}: ${dayCount(total)} (${used.map(([k, n]) => `${data.kinds[k].replace(" leave", "").toLowerCase()} ${n}`).join(", ")}).`
-      : "Ask for sick, casual or earned leave here. HR approves or rejects each request.";
+      : "Ask for sick, casual or earned leave. HR approves or rejects each request.";
     const ask = h("button", { type: "button", class: "btn primary", "aria-expanded": String(open), onclick: () => { open = !open; render(); } }, svg("plus"), "Request leave");
 
     function render() {
       ask.setAttribute("aria-expanded", String(open));
       ask.hidden = open;
       slot.replaceChildren(...(open ? [form(data, () => { open = false; render(); }, async (id) => { open = false; await load(id); })] : []));
+      slot.hidden = !open;
       if (open) slot.querySelector("select")?.focus();
     }
-    const slot = h("div", {});
+    const slot = h("div", { class: "card lv", hidden: true });
     const list = data.requests.length ? h("ul", { class: "lv-list" }, data.requests.map((r) => mine(r, r.id === arrived, load)))
       : empty("No leave requested yet", "Your requests and HR's answers will show here.");
-    clear(box).append(h("div", { class: "lv-head" }, h("div", {}, h("h2", {}, "Your leave"), h("p", { class: "small muted" }, summary)), ask), slot, list);
+    clear(box).append(h("div", { class: "page-h" }, h("div", { class: "titles" }, h("h1", {}, "Leave"), h("p", {}, summary)), ask), slot,
+      h("section", { class: "card lv", "aria-label": "Your requests" }, h("h2", {}, "Your requests"), list));
     render();
     if (arrived) box.querySelector(".fresh")?.scrollIntoView({ block: "nearest", behavior: still() ? "auto" : "smooth" });
   }
 
-  load().catch((e) => clear(box).append(h("div", { class: "alert bad", role: "alert" }, e.message)));
-  return box;
+  await load();
 }
 
 function mine(r, fresh, reload) {
@@ -134,7 +136,7 @@ export async function mountLeaveAdmin(root, onChange) {
         label, id === "pending" && toDecide ? h("span", { class: "pill-count", "aria-label": `${toDecide} waiting` }, String(toDecide)) : null)));
     clear(page).append(
       h("div", { class: "page-h" }, h("div", { class: "titles" }, h("h1", {}, "Leave requests"),
-        h("p", {}, "Employees ask for leave from their Newsletter page. You approve or reject each one. Weekends and holidays are already left out of the day count.")), seg),
+        h("p", {}, "Employees ask for leave from their Leave page. You approve or reject each one. Weekends and holidays are already left out of the day count.")), seg),
       rows.length ? h("div", { class: "lv-cards" }, rows.map(card))
         : h("div", { class: "card" }, tab === "pending" ? empty("Nothing to decide", "New leave requests show here as soon as an employee sends one.")
           : empty("No decisions yet", "Approved, rejected and cancelled requests are kept here.")));

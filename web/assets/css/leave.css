@@ -1,11 +1,11 @@
-/* Leave requests: the "Your leave" card on the Newsletter page and HR's Leave requests page.
+/* Leave requests: the employee's Leave section and HR's Leave requests page.
    No colours of its own: everything comes from the page's variables, so day and night both work. */
 .lv { display: flex; flex-direction: column; gap: 16px; padding: 22px 24px; }
-.lv-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
-.lv-head > div { flex: 1 1 260px; min-width: 0; }
-.lv-head h2 { font-size: 20px; font-weight: 550; letter-spacing: -.4px; }
-.lv-head .btn svg { width: 16px; height: 16px; }
-.lv-head .btn[hidden] { display: none; }                         /* the form is open: its own buttons take over */
+.lv[hidden], .lv-mine .page-h .btn[hidden] { display: none; }     /* the form is open: its own buttons take over */
+.lv h2 { font-size: 17px; font-weight: 550; letter-spacing: -.3px; }
+.lv-mine .page-h .btn svg { width: 16px; height: 16px; }
+.view > .lv-page { max-width: none; }
+.lv > .lv-form { padding: 0; background: none; }
 
 .lv-form { display: flex; flex-direction: column; gap: 14px; padding: 18px; border-radius: 16px; background: var(--surface-2); }
 .lv-fields { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 14px; }
@@ -46,7 +46,7 @@
   .lv-fields { grid-template-columns: minmax(0, 1fr); }
   .lv-row { grid-template-columns: minmax(0, 1fr); }
   .lv-state { flex-direction: row; align-items: center; justify-content: space-between; }
-  .lv-head .btn { width: 100%; justify-content: center; }
+  .lv-mine .page-h .btn { width: 100%; justify-content: center; }
   .lv-dates { font-size: 20px; }
 }
 

@@ -65,7 +65,8 @@ def test_the_wrong_master_key_or_a_damaged_file_is_detected(disk):
         with pytest.raises(StorageError, match="does not match"):
             other.get(s, sha)
         path = st.data_dir / "files" / s.get(DocumentFile, sha).location
-        path.write_bytes(path.read_bytes()[:-1] + b"!")
+        raw = path.read_bytes()
+        path.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))               # one bit flipped, so the byte is always different
         with pytest.raises(StorageError, match="damaged"):
             disk.blobs.get(s, sha)
 

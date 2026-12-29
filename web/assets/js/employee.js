@@ -1,17 +1,18 @@
 import { mountClaims } from "./claims.js";
 import { api, ava, boot, changePassword, clear, dateTime, diffText, h, limitText, loader, longDate, logo, modal, nightButton, signOut, svg, toast, when, $ } from "./core.js";
 import { askHr, countPill, mountAnnouncements, mountCommunity, watchSummary } from "./community.js";
+import { mountLeave } from "./leave.js";
 import { mountNewsletter } from "./newsletter.js";
 
 const state = { user: null, conv: null, home: null, busy: false, view: null, community: null, summary: null };
-const VIEWS = [["assistant", "Assistant", "bot"], ["claims", "Claims", "doc"], ["news", "Announcements", "megaphone"], ["community", "Community", "hash"], ["newsletter", "Newsletter", "newspaper"]];
+const VIEWS = [["assistant", "Assistant", "bot"], ["claims", "Claims", "doc"], ["leave", "Leave", "calendar"], ["news", "Announcements", "megaphone"], ["community", "Community", "hash"], ["newsletter", "Newsletter", "newspaper"]];
 const log = $("#log"), input = $("#q");
 
 const closePanels = () => document.querySelectorAll(".shell, .workspace").forEach((w) => w.classList.remove("show-convs", "show-panel"));
 
 function setupChrome() {
   $("#brand").append(logo());
-  $("#today").append(svg("sun"), longDate());
+  $("#today").append(longDate());
   $("#new-chat").append(svg("plus"), "New conversation");
   $("#send").append(svg("send"));
   $("#toggle-convs").append(svg("history"));
@@ -355,7 +356,7 @@ function renderLimits(results, ent, preview) {
 }
 
 // ---------------------------------------------------------------- sections: assistant, announcements, community
-const viewFromHash = () => ({ "#claims": "claims", "#news": "news", "#community": "community", "#newsletter": "newsletter" })[location.hash] || "assistant";
+const viewFromHash = () => ({ "#claims": "claims", "#leave": "leave", "#news": "news", "#community": "community", "#newsletter": "newsletter" })[location.hash] || "assistant";
 
 function go(id) {
   if (id === "assistant") {
@@ -374,6 +375,7 @@ async function showView(id, force = false) {
   });
   $("#workspace").classList.toggle("hidden", id !== "assistant");
   $("#view-claims").classList.toggle("hidden", id !== "claims");
+  $("#view-leave").classList.toggle("hidden", id !== "leave");
   $("#view-news").classList.toggle("hidden", id !== "news");
   $("#view-community").classList.toggle("hidden", id !== "community");
   $("#view-newsletter").classList.toggle("hidden", id !== "newsletter");
@@ -386,6 +388,10 @@ async function showView(id, force = false) {
     // Mounted once, so a half-filled claim survives a look at another tab; coming back only reloads the list.
     if (state.claims) state.claims.refresh();
     else state.claims = await mountClaims($("#view-claims"), state.user, true);
+  } else if (id === "leave") {
+    const box = $("#view-leave");
+    try { await mountLeave(box); }
+    catch (e) { clear(box).append(h("div", { class: "alert bad", role: "alert" }, e.message)); }
   } else if (id === "news") {
     const box = clear($("#view-news"));
     box.append(loader());
@@ -395,7 +401,7 @@ async function showView(id, force = false) {
     state.community ??= mountCommunity($("#view-community"), { user: state.user, admin: state.user.role === "admin", phoneToggle: true, onChange: refresh });
   } else if (id === "newsletter") {
     const box = clear($("#view-newsletter"));
-    try { await mountNewsletter(box, undefined, true); }
+    try { await mountNewsletter(box); }
     catch (e) { clear(box).append(h("div", { class: "alert bad", role: "alert" }, e.message)); }
   } else {
     input.focus();

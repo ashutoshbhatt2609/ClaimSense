@@ -107,10 +107,10 @@ export function limitText(it) {
 }
 
 // ---------- night mode ----------
-// The moon button. theme.js applies the saved choice before the page is drawn; night.css holds the colours.
+// The day/night button: a sun by day, a moon at night. theme.js applies the saved choice before the page is drawn; night.css holds the colours.
 export function nightButton() {
   const root = document.documentElement;
-  const btn = h("button", { type: "button", class: "btn ghost icon", onclick: () => {
+  const btn = h("button", { type: "button", class: "btn ghost icon daynight", onclick: () => {
     const night = root.dataset.theme !== "night";
     if (night) root.dataset.theme = "night"; else delete root.dataset.theme;
     try { localStorage.setItem("claimsense-night", night ? "1" : "0"); } catch { /* kept until the page is closed */ }
@@ -118,7 +118,7 @@ export function nightButton() {
   } });
   const draw = () => {
     const night = root.dataset.theme === "night", label = night ? "Switch to day mode" : "Switch to night mode";
-    clear(btn).append(svg(night ? "sun" : "moon"));
+    clear(btn).append(svg(night ? "moon" : "sun"));
     btn.title = label;
     btn.setAttribute("aria-label", label);
   };

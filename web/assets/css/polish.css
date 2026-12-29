@@ -109,3 +109,25 @@
 .page > .claims { max-width: none; margin: 0; padding: 0; }
 .page > .claims > :is(h1, h2, p), .page > .claims > section > :is(h2, p) { padding-left: 6px; }
 .page > .lv-page { max-width: none; }
+
+/* ---------- The day/night button sits right beside the date. Where the top bar has no room for the date, it stays by the account menu ---------- */
+.topline .date { margin-right: 0; }
+.topline .daynight { margin-right: auto; }
+.daynight svg { width: 20px; height: 20px; }
+.topbar .date + .daynight { margin-left: -8px; }
+@media (max-width: 1460px) {
+  .topbar .date + .daynight { order: 1; margin-left: 0; }
+  .topbar .menu { order: 2; }
+}
+@media (max-width: 1180px) { .app .topbar .views { order: 3; } }
+
+/* Six sections share the tab bar on a phone, so each tab is a little tighter. */
+@media (max-width: 480px) {
+  .app .topbar .views { gap: 0; }
+  .app .topbar .views button { padding: 0 4px; letter-spacing: -.3px; }
+  .app .topbar .views .lbl { font-size: 11.5px; }
+}
+@media (max-width: 374px) {
+  .app .topbar .views button { padding: 0 3px; }
+  .app .topbar .views .lbl { font-size: 11px; }
+}
