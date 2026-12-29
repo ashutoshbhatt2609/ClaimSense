@@ -100,6 +100,8 @@ def test_newsletter_has_the_year_and_only_news_meant_for_the_reader(app, client,
     assert [n["title"] for n in y26["news"]] == ["Office closes early"]        # not Sales', not the wish, not 2027's
     assert y26["news"][0]["date"] == "2026-12-31"
     assert y26["next"]["name"] == "New Year's Day" and y26["next"]["date"] == "2027-01-01"
+    assert y26["coming"][0] == y26["next"] and len(y26["coming"]) == 4               # runs on into the next year
+    assert [h["date"] for h in y26["coming"]] == sorted(h["date"] for h in y26["coming"])
     assert {"key": "christmas", "name": "Christmas", "date": "2026-12-25", "may_move": False} in y26["holidays"]
     y27 = admin_api.get("/api/community/newsletter", params={"year": 2027}).json()
     assert [n["title"] for n in y27["news"]] == ["Old news"] and y27["news"][0]["date"] == "2027-01-01"

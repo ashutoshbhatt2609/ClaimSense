@@ -269,7 +269,7 @@ def newsletter(request: Request, year: int | None = None, user: User = Depends(c
         Announcement.created_at >= start, Announcement.created_at < end).order_by(Announcement.created_at))
     ahead = [h for y in (today.year, today.year + 1) for h in holidays.for_year(y) if h["date"] >= today]
     out = lambda h: {**h, "date": h["date"].isoformat()}  # noqa: E731
-    return {"year": year, "years": years, "today": today.isoformat(), "next": out(ahead[0]),
+    return {"year": year, "years": years, "today": today.isoformat(), "next": out(ahead[0]), "coming": [out(h) for h in ahead[:4]],
             "complete": year in holidays.DATES, "holidays": [out(h) for h in holidays.for_year(year)],
             "news": [{"id": a.id, "title": a.title, "body": a.body, "category": a.category,
                       "category_label": CATEGORIES.get(a.category, a.category.title()), "created_at": _iso(a.created_at),
