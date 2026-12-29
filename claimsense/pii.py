@@ -35,7 +35,7 @@ _PATTERNS = [
     ("IFSC", re.compile(r"\b[A-Z]{4}0[A-Z0-9]{6}\b")),
     ("Aadhaar", re.compile(r"\b\d{4}[ -]\d{4}[ -]\d{4}\b|\b\d{12}\b")),
     ("card number", re.compile(r"\b(?:\d{4}[ -]){3}\d{1,7}\b|\b\d{15,16}\b")),
-    ("phone", re.compile(r"(?<![\d,])(?:\+91[\s-]?|0)?[6-9]\d{9}\b")),
+    ("phone", re.compile(r"(?<![\d,])(?:\+91[\s-]?|0)?[6-9]\d{4}[ -]?\d{5}\b")),
     ("account number", re.compile(r"(?<![\d,₹.])\b\d{9,18}\b")),
 ]
 

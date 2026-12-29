@@ -5,7 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Policy assistant · ClaimSense</title>
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<script src="/assets/js/theme.js"></script>
 <link rel="stylesheet" href="/assets/css/app.css">
+<link rel="stylesheet" href="/assets/css/newsletter.css">
+<link rel="stylesheet" href="/assets/css/polish.css">
+<link rel="stylesheet" href="/assets/css/leave.css">
+<link rel="stylesheet" href="/assets/css/night.css">
 <script type="module" src="/assets/js/employee.js"></script>
 </head>
 <body>
@@ -18,6 +23,7 @@
     <span class="spacer"></span>
     <button class="btn ghost sm only-narrow" id="toggle-panel" aria-label="My entitlements"><span class="lbl">My entitlements</span></button>
     <a class="btn sm hidden" id="admin-link" href="/admin" aria-label="HR admin"><span class="lbl">HR admin</span></a>
+    <span id="night"></span>
     <div class="menu" id="menu"></div>
   </header>
   <div class="workspace" id="workspace">
@@ -42,6 +48,7 @@
   <div class="view hidden" id="view-claims" aria-label="Claims" style="overflow:auto"></div>
   <div class="view news hidden" id="view-news" aria-label="Announcements"></div>
   <div class="hidden" id="view-community" aria-label="Community"></div>
+  <div class="view news hidden" id="view-newsletter" aria-label="Newsletter"></div>
 </div>
 </body>
 </html>

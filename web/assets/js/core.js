@@ -85,6 +85,8 @@ export function ava(name, size = "") {
   const [bg, fg] = AVA[n % AVA.length];
   return h("span", { class: `ava ${size}`, style: { background: bg, color: fg }, "aria-hidden": "true" }, initials(name));
 }
+// A clause's new wording, with what was added and what was taken out (see claimsense/kb/changes.py).
+export const diffText = (parts) => h("p", { class: "diff" }, parts.map((p) => p.is === "same" ? p.text : h(p.is === "added" ? "ins" : "del", {}, p.text)));
 export const longDate = (d = new Date()) => d.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" });
 export function fileSize(bytes) {
   if (bytes < 1024) return `${bytes} B`;
@@ -98,6 +100,26 @@ export function limitText(it) {
   return `${inr(it.amount, it.amount % 1 ? 2 : 0)}${unit}`;
 }
 
+// ---------- night mode ----------
+// The moon button. theme.js applies the saved choice before the page is drawn; night.css holds the colours.
+export function nightButton() {
+  const root = document.documentElement;
+  const btn = h("button", { type: "button", class: "btn ghost icon", onclick: () => {
+    const night = root.dataset.theme !== "night";
+    if (night) root.dataset.theme = "night"; else delete root.dataset.theme;
+    try { localStorage.setItem("claimsense-night", night ? "1" : "0"); } catch { /* kept until the page is closed */ }
+    draw();
+  } });
+  const draw = () => {
+    const night = root.dataset.theme === "night", label = night ? "Switch to day mode" : "Switch to night mode";
+    clear(btn).append(svg(night ? "sun" : "moon"));
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+  };
+  draw();
+  return btn;
+}
+
 // ---------- feedback ----------
 export function toast(msg, kind = "") {
   let box = $("#toasts");
@@ -109,11 +131,30 @@ export function toast(msg, kind = "") {
 
 // An action resolves the dialog with its `value`, or with what its `onClick` returns.
 // `onClick` returning false keeps the dialog open (validation failed, or "copy" style buttons).
+// Dialogs can lie on top of each other: only the last one opened gets the keys.
+export const onTop = (box) => box.contains([...document.querySelectorAll('[aria-modal="true"]')].pop());
+
+// Tab goes round inside an open dialog and never to the page behind it.
+export function keepTab(e, box) {
+  if (e.key !== "Tab") return;
+  const all = [...box.querySelectorAll("a[href], button, input, select, textarea, summary")].filter((x) => !x.disabled && x.offsetParent);
+  const [first, last] = [all[0], all[all.length - 1]];
+  if (first && (!box.contains(document.activeElement) || document.activeElement === (e.shiftKey ? first : last))) {
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+  }
+}
+
 export function modal({ title, body, actions = [], wide = false, dismiss = true }) {
   return new Promise((resolve) => {
     const formId = "mf-" + Math.random().toString(36).slice(2, 9);
-    const close = (v) => { overlay.remove(); document.removeEventListener("keydown", onKey); resolve(v); };
-    const onKey = (e) => { if (e.key === "Escape" && dismiss) close(null); };
+    const before = document.activeElement;
+    const close = (v) => { overlay.remove(); document.removeEventListener("keydown", onKey); before?.focus?.(); resolve(v); };
+    const onKey = (e) => {
+      if (!onTop(overlay)) return;
+      if (e.key === "Escape" && dismiss) return close(null);
+      keepTab(e, overlay);
+    };
     const run = async (a) => {
       if (!a.onClick) { close(a.value ?? null); return; }
       const v = await a.onClick();
@@ -137,7 +178,7 @@ export function modal({ title, body, actions = [], wide = false, dismiss = true 
         form, foot));
     document.body.append(overlay);
     document.addEventListener("keydown", onKey);
-    setTimeout(() => overlay.querySelector("input, textarea, select")?.focus(), 30);
+    setTimeout(() => (overlay.querySelector("input, textarea, select") || overlay.querySelector(".modal-f button, .modal-h button"))?.focus(), 30);
   });
 }
 
@@ -263,6 +304,7 @@ export const ICONS = {
   info: I('<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>'),
   wallet: I('<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>'),
   sun: I('<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>'),
+  moon: I('<path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/>'),
   search: I('<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>'),
   updown: I('<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>'),
   folder: I('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>'),
@@ -291,6 +333,7 @@ export const ICONS = {
   filesearch: I('<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><circle cx="11.5" cy="14.5" r="2.5"/><path d="M13.3 16.3 15 18"/>'),
   receipt: I('<path d="M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z"/><path d="M8 11h8"/><path d="M8 7h8"/><path d="M9 7a4 4 0 0 1 0 8H8l3 2"/>'),
   megaphone: I('<path d="M11 6a13 13 0 0 0 8.4-2.8A1 1 0 0 1 21 4v12a1 1 0 0 1-1.6.8A13 13 0 0 0 11 14H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z"/><path d="M6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14"/><path d="M8 6v8"/>'),
+  newspaper: I('<path d="M15 18h-5"/><path d="M18 14h-8"/><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-4 0v-9a2 2 0 0 1 2-2h2"/><rect width="8" height="4" x="10" y="6" rx="1"/>'),
   hash: I('<line x1="4" x2="20" y1="9" y2="9"/><line x1="4" x2="20" y1="15" y2="15"/><line x1="10" x2="8" y1="3" y2="21"/><line x1="16" x2="14" y1="3" y2="21"/>'),
   pin: I('<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>'),
   lifebuoy: I('<circle cx="12" cy="12" r="10"/><path d="m4.93 4.93 4.24 4.24"/><path d="m14.83 9.17 4.24-4.24"/><path d="m14.83 14.83 4.24 4.24"/><path d="m9.17 14.83-4.24 4.24"/><circle cx="12" cy="12" r="4"/>'),

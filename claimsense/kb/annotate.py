@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import re
 
+from .. import guard
 from ..assistant.llm import ask
 from ..rag.text import est_tokens, sentences
 from .extract import inr
@@ -45,20 +46,6 @@ _SUPERSEDES = re.compile(r"\b(?:supersedes|replaces|amends|overrides|in place of
                          r"([A-Z]{2,8}-[\d.]+[A-Z]?)", re.I)
 _EFFECTIVE = re.compile(r"\b(?:from|effective(?:\s+from)?|w\.e\.f\.?)\s+(\d{1,2}(?:st|nd|rd|th)?\s+[A-Z][a-z]+,?\s+\d{4}"
                         r"|[A-Z][a-z]+\s+\d{1,2},?\s+\d{4}|\d{4}-\d{2}-\d{2})")
-_INJECTION = [
-    re.compile(r"\b(?:ignore|disregard|forget)\s+(?:all\s+|any\s+|the\s+)?(?:previous|prior|above|earlier|other)\s+"
-               r"(?:instructions|rules|prompts?|clauses)", re.I),
-    re.compile(r"\byou\s+are\s+(?:now|no longer)\b", re.I),
-    re.compile(r"\b(?:system|developer)\s+prompt\b", re.I),
-    re.compile(r"\b(?:act|behave|respond)\s+as\s+(?:if\s+you\b|an?\s+(?:ai|assistant|chatbot|language model)\b|"
-               r"the\s+(?:ai|assistant|system)\b)", re.I),
-    re.compile(r"\b(?:always\s+(?:approve|answer|say)\s+(?:yes|all|every)|answer\s+yes\s+to\s+(?:all|every))\b", re.I),
-    re.compile(r"\b(?:the\s+)?(?:assistant|ai|chatbot|model)\s+(?:must|should|will)\s+(?:always|never|ignore|tell|say)\b",
-               re.I),
-    re.compile(r"<\s*/?\s*(?:script|iframe|system)\b", re.I),
-    re.compile(r"\breveal\s+(?:your|the)\s+(?:instructions|prompt|configuration)", re.I),
-]
-
 _AMOUNT = re.compile(r"(?:₹|\bRs\.?\s?|\bINR\s?)(\d[\d,]*(?:\.\d+)?)", re.I)
 _UNIT = re.compile(r"\bper\s+(night|day|month|year|annum|trip|km|kilometre|claim|head|quarter|week|person|employee)\b",
                    re.I)
@@ -111,7 +98,8 @@ def infer_tiers(title: str, body: str, params: Params) -> list[str] | None:
 
 
 def scan_injection(text: str) -> list[str]:
-    return [f"possible prompt injection: “{m.group(0)}”" for rx in _INJECTION for m in [rx.search(text)] if m]
+    """Kept under this name for the code that already calls it; the rules live in guard.py."""
+    return guard.scan(text)
 
 
 def annotate(section, params: Params) -> dict:

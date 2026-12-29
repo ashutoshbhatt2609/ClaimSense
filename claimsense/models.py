@@ -329,6 +329,7 @@ class Announcement(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    auto_key: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)   # festival wishes (holidays.py)
 
     author: Mapped[User | None] = relationship(lazy="joined")
 
@@ -433,11 +434,33 @@ class ExpenseBill(Base):
     status: Mapped[str] = mapped_column(String(12), default="pending")
     reviewer: Mapped[str | None] = mapped_column(String(254))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    decision_note: Mapped[str | None] = mapped_column(Text)                   # HR's reason, shown to the employee
     nights: Mapped[int | None] = mapped_column(Integer)
     vendor: Mapped[str | None] = mapped_column(String(120))
     late_reason: Mapped[str | None] = mapped_column(Text)                     # set = sent after the deadline
     declaration: Mapped[str | None] = mapped_column(Text)                     # set = lost receipt, no file
     ai_check: Mapped[dict | None] = mapped_column(JSON)                       # assistant/bill_check.py; only HR sees it
+
+
+class LeaveRequest(Base):
+    """An employee's request for time off. The day count leaves out weekends and the holidays in holidays.py, and is
+    fixed when the request is sent. Only a person in HR changes the status; nothing here is decided by a model."""
+    __tablename__ = "leave_requests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    employee: Mapped[str] = mapped_column(String(254))
+    name: Mapped[str] = mapped_column(String(120))
+    team: Mapped[str] = mapped_column(String(80))
+    kind: Mapped[str] = mapped_column(String(16))                            # leave.KINDS
+    start_on: Mapped[str] = mapped_column(String(10), index=True)
+    end_on: Mapped[str] = mapped_column(String(10))
+    days: Mapped[int] = mapped_column(Integer)                               # working days only
+    reason: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(12), default="pending")       # pending | approved | rejected | cancelled
+    requested_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    reviewer: Mapped[str | None] = mapped_column(String(254))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    decision_note: Mapped[str | None] = mapped_column(Text)                  # HR's reason, shown to the employee
 
 
 class SavedAnswer(Base):

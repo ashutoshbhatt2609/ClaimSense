@@ -15,7 +15,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer
 
-from .. import claims
+from .. import audit, claims
 from ..assistant import bill_check, receipts
 from ..db import utcnow
 from ..models import ExpenseBill, TeamAllowance, User
@@ -52,7 +52,7 @@ def rules(request: Request, user: User = Depends(current_user), s: Session = Dep
             "declarations_per_quarter": st.declarations_per_quarter,
             "declarations_left": max(0, st.declarations_per_quarter - claims.declarations_used(s, user.id)),
             "receipt_reading": receipts.reads(svc), "readers": receipts.readers(svc),
-            "bill_check": bill_check.enabled(svc)}
+            "bill_check": bill_check.enabled(svc), "place_check": bill_check.looks_up(svc)}
 
 
 @router.get("/check")
@@ -137,7 +137,7 @@ def submit(request: Request, spent_on: Annotated[date, Form()], amount: Annotate
 
 
 FIELDS = ("id", "employee", "team", "spent_on", "category", "paise", "check", "version", "status", "reviewer",
-          "priority", "nights", "vendor", "late_reason", "declaration")
+          "priority", "nights", "vendor", "late_reason", "declaration", "decision_note")
 
 
 def claim_rows(q, user, s, digests=None) -> list[dict]:
@@ -156,6 +156,15 @@ def claim_rows(q, user, s, digests=None) -> list[dict]:
 
 def with_owner():
     return select(ExpenseBill, User).outerjoin(User, ExpenseBill.user_id == User.id)
+
+
+def everyone(admin, s) -> list[dict]:
+    """Every claim for HR. Open ones carry what the checks found: `reasons`, and the claims they may duplicate."""
+    digests: dict[int, str] = {}
+    rows = claim_rows(with_owner(), admin, s, digests)
+    twins = claims.twins(rows, digests)
+    why = claims.attention(rows, twins)
+    return [{**r, "reasons": why.get(r["id"], []), "duplicates": twins.get(r["id"], [])} for r in rows]
 
 
 def monthly(month, user, s, mine=False):
@@ -182,21 +191,19 @@ def team_totals(month, rows, s):
 def list_bills(month: Month, all_dates: bool = False, mine: bool = False, user: User = Depends(current_user),
                s: Session = Depends(get_db)):
     """An employee's own claims, or everyone's for HR. `mine` gives HR only their own, for the employee pages."""
-    rows = monthly(None if all_dates else month, user, s, mine)
-    monthly_rows = [r for r in rows if r["spent_on"].startswith(month)] if all_dates else rows
-    return {"bills": rows[::-1], "teams": team_totals(month, monthly_rows, s) if user.role == "admin" and not mine else []}
+    if mine or user.role != "admin":
+        return {"bills": monthly(None if all_dates else month, user, s, mine)[::-1], "teams": []}
+    rows = everyone(user, s)
+    monthly_rows = [r for r in rows if r["spent_on"].startswith(month + "-")]
+    return {"bills": (rows if all_dates else monthly_rows)[::-1], "teams": team_totals(month, monthly_rows, s)}
 
 
 @router.get("/attention")
 def needs_attention(admin: User = Depends(require_admin), s: Session = Depends(get_db)):
-    """Open claims that need a person first, each with the reasons why, oldest submission first."""
-    digests: dict[int, str] = {}
-    rows = claim_rows(with_owner(), admin, s, digests)
-    why = claims.attention(rows, digests)
-    bills = [{**r, "reasons": why[r["id"]]} for r in rows if r["id"] in why]
+    """Every open claim, because only HR can decide one, with what the checks found. Oldest submission first."""
+    bills = [r for r in everyone(admin, s) if r["status"] == "pending"]
     return {"bills": sorted(bills, key=lambda r: (r["submitted_at"] or "", r["id"])),
-            "pending": sum(r["status"] == "pending" for r in rows),
-            "checking": sum(r["status"] == "pending" and (r["ai_check"] or {}).get("state") == "waiting" for r in rows),
+            "checking": sum((r["ai_check"] or {}).get("state") == "waiting" for r in bills),
             "slow_days": claims.SLOW_DAYS}
 
 
@@ -230,13 +237,23 @@ def set_priority(bill_id: int, priority: Literal["normal", "high", "low"],
     return {"priority": priority}
 
 
+class Decision(BaseModel):
+    note: str = Field("", max_length=300)            # the reason, which the employee can read
+
+
 @router.post("/{bill_id}/decision")
-def decide(bill_id: int, status: Literal["approved", "rejected"], admin: User = Depends(require_admin),
-           s: Session = Depends(get_db)):
+def decide(bill_id: int, status: Literal["approved", "rejected"], body: Decision | None = None,
+           admin: User = Depends(require_admin), s: Session = Depends(get_db)):
+    """The only place a claim's status changes, and it takes a person in HR."""
+    note = body.note.strip() if body else ""
     result = s.execute(update(ExpenseBill).where(ExpenseBill.id == bill_id, ExpenseBill.status == "pending",
-                       ExpenseBill.user_id != admin.id).values(status=status, reviewer=admin.email, decided_at=utcnow()))
+                       ExpenseBill.user_id != admin.id).values(status=status, reviewer=admin.email, decided_at=utcnow(),
+                                                             decision_note=note or None))
     if result.rowcount != 1:
         raise HTTPException(409, "Select a pending bill submitted by another person")
+    b = s.get(ExpenseBill, bill_id)
+    audit.record(s, f"claim.{status}", admin, f"claim:{bill_id}",
+                 {"employee": b.employee, "amount_inr": b.paise / 100, "spent_on": b.spent_on})
     s.commit()
     return {"status": status}
 
@@ -258,10 +275,10 @@ def export(month: Month, admin: User = Depends(require_admin), s: Session = Depe
     sheet = book.active
     sheet.title = "Bills"
     sheet.append(["Employee", "Team", "Expense date", "Category", "INR", "Policy check", "Policy version", "Decision", "Reviewed by", "Bill ID",
-                  "Nights", "Vendor", "Reason for late claim", "Lost receipt statement"])
+                  "Nights", "Vendor", "Reason for late claim", "Lost receipt statement", "HR's reason"])
     for r in rows:
         sheet.append([r["employee"], r["team"], r["spent_on"], r["category"], r["paise"]/100, r["check"], r["version"], r["status"], r["reviewer"], r["id"],
-                      r["nights"], r["vendor"], r["late_reason"], r["declaration"]])
+                      r["nights"], r["vendor"], r["late_reason"], r["declaration"], r["decision_note"]])
     people = book.create_sheet("Employee totals")
     people.append(["Employee", "Team at submission", "Submitted INR", "Approved INR", "Pending INR", "Rejected INR"])
     by_employee = {}

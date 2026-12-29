@@ -1,17 +1,20 @@
 import { mountClaims } from "./claims.js";
 import {
+  diffText, keepTab, onTop,
   api, boot, changePassword, clear, confirmBox, dateTime, download, errorBox, field, h, initials, inr, limitText, logo,
-  modal, num, pct, signOut, ava, longDate, fileSize, loader, csvCell, svg, switchEl, tierLabel, toast, when, $,
+  modal, nightButton, num, pct, signOut, ava, longDate, fileSize, loader, csvCell, svg, switchEl, tierLabel, toast, when, $,
 } from "./core.js";
 import { announcementCard, countPill, mountCommunity, watchSummary } from "./community.js";
+import { mountNewsletter } from "./newsletter.js";
+import { mountLeaveAdmin } from "./leave.js";
 
 const S = { user: null, kb: null, timer: null, routeToken: 0, cleanup: null, summary: null };
 const root = $("#page");
 
 const ROUTES = [
   ["overview", "Overview", "home"], ["documents", "Policy documents", "doc"], ["parameters", "Policy parameters", "sliders"],
-  ["employees", "Employees", "users"], ["announcements", "Announcements", "megaphone"], ["community", "Community", "hash"],
-  ["claims", "Claims", "doc"], ["reviews", "Answer reviews", "thumbdown"],
+  ["employees", "Employees", "users"], ["announcements", "Announcements", "megaphone"], ["community", "Community", "hash"], ["newsletter", "Newsletter", "newspaper"],
+  ["claims", "Claims", "doc"], ["leave", "Leave requests", "calendar"], ["reviews", "Answer reviews", "thumbdown"],
   ["console", "Test console", "flask"], ["optimisation", "Cost optimisation", "gauge"], ["audit", "Audit log", "list"],
 ];
 const COMPONENT_LABELS = { llm: "LLM tokens", embedding: "Embeddings", vector_db: "Vector DB", rerank_cpu: "Retrieval + rerank",
@@ -43,7 +46,7 @@ function shell() {
   $("#side-search").append(svg("search"), search);
   $("#side-foot").append(h("a", { class: "btn", href: "/app", style: { width: "100%" } }, svg("chat"), "Employee view"));
   const today = $("#topline");
-  today.append(h("div", { class: "date" }, longDate()));
+  today.append(h("div", { class: "date" }, longDate()), nightButton());
   window.addEventListener("hashchange", route);
   // unread badges: new messages in channels and HR desk threads, announcements posted by other admins
   S.summary = watchSummary((s) => {
@@ -67,6 +70,10 @@ async function refreshRequestCount() {
     const rl = $('#nav a[data-route="reviews"]');
     rl?.querySelector(".pill-count")?.remove();
     if (r.open) rl?.append(countPill(r.open, "answers to review"));
+    const lv = await api.get("/api/leave/count");
+    const ll = $('#nav a[data-route="leave"]');
+    ll?.querySelector(".pill-count")?.remove();
+    if (lv.pending) ll?.append(countPill(lv.pending, "leave requests waiting"));
   } catch { /* the badge is optional */ }
 }
 
@@ -92,7 +99,7 @@ async function route() {
   document.querySelectorAll("#nav a[data-route]").forEach((a) => a.classList.toggle("active", a.dataset.route === id));
   const activeLink = document.querySelector("#nav a.active");
   if (activeLink && matchMedia("(max-width: 900px)").matches) activeLink.scrollIntoView({ block: "nearest", inline: "center" });
-  const fn = { claims: target => mountClaims(target, S.user), overview, documents, parameters, employees, announcements: announcementsPage, community: communityPage, reviews: reviewsPage,
+  const fn = { claims: target => mountClaims(target, S.user), leave: target => mountLeaveAdmin(target, refreshRequestCount), overview, documents, parameters, employees, announcements: announcementsPage, community: communityPage, newsletter: (target) => { const box = h("div"); target.append(box); return mountNewsletter(box); }, reviews: reviewsPage,
     console: consolePage, optimisation, audit }[id] || overview;
   const token = (S.routeToken = (S.routeToken || 0) + 1);
   clear(root).append(loader());
@@ -125,8 +132,23 @@ async function refreshKb() {
 
 }
 
+const CHANGE = { new: ["ok", "New"], changed: ["upd", "Changed"], removed: ["bad", "Removed"] };
+// What the draft would change for employees, compared with the live version.
+function changesBox(kb, list) {
+  if (!kb.active) return null;
+  if (!list.length) return h("p", { class: "small muted" }, "No clause is different from the live version. Only grades, cities or other parameters changed.");
+  const n = (kind) => list.filter((c) => c.kind === kind).length;
+  return h("div", { class: "changes" },
+    h("b", {}, "What changes for employees"),
+    h("p", { class: "small muted" }, [["changed", "changed"], ["new", "new"], ["removed", "removed"]].filter(([k]) => n(k)).map(([k, w]) => `${n(k)} ${w}`).join(", ") + ". Changed words are highlighted."),
+    list.map((c) => h("details", { class: `change ${c.kind}`, open: c.kind === "changed" && n("changed") <= 5 },
+      h("summary", {}, badge(...CHANGE[c.kind]), h("span", { class: "mono" }, c.id), h("span", {}, c.title)),
+      c.what.length ? h("p", { class: "small muted" }, `Changed: ${c.what.join(", ").toLowerCase()}`) : null,
+      c.diff.length ? diffText(c.diff) : null)));
+}
+
 async function publishDialog() {
-  const kb = await api.get("/api/admin/kb");
+  const [kb, changes] = await Promise.all([api.get("/api/admin/kb"), api.get("/api/admin/kb/changes")]);
   const note = h("input", { class: "input", maxlength: "255", placeholder: "For example: FY27 travel caps" });
   const err = h("div");
   let announce = false;
@@ -134,11 +156,12 @@ async function publishDialog() {
     h("dl", { class: "kv" },
       h("dt", {}, "Live version"), h("dd", {}, kb.active ? `${kb.active.version} · ${kb.active.clauses} clauses` : "None"),
       h("dt", {}, "New version"), h("dd", {}, `${kb.draft.version} · ${kb.draft.clauses} clauses from ${kb.draft.documents} documents`)),
-    kb.draft.notes.length ? h("div", { class: "alert" }, h("div", {}, h("b", {}, "Parameters found"), h("ul", {}, kb.draft.notes.map((n) => h("li", {}, n))))) : null,
+    kb.draft.notes.length ? h("div", { class: "alert" }, h("div", {}, h("b", {}, "Grades and cities found"), h("ul", {}, kb.draft.notes.map((n) => h("li", {}, n))))) : null,
+    changesBox(kb, changes),
     kb.draft.warnings.length ? h("div", { class: "alert warn" }, h("div", {}, h("b", {}, "Check before publishing"), h("ul", {}, kb.draft.warnings.slice(0, 12).map((n) => h("li", {}, n))))) : null,
     field("Change note (optional)", note),
     switchEl("Tell employees with an announcement (uses the change note)", false, (v) => { announce = v; }), err];
-  const ok = await modal({ title: "Publish policy knowledge base", wide: true, body, actions: [
+  const ok = await modal({ title: "Publish policy changes", wide: true, body, actions: [
     { label: "Cancel", value: null },
     { label: "Publish to employees", kind: "primary", submit: true, onClick: async () => {
       try { return await api.post("/api/admin/kb/publish", { note: note.value }); } catch (e) { errorBox(err, e.message); return false; }
@@ -384,11 +407,12 @@ async function reviewDocument(id, onChange) {
   const body = h("div", { class: "drawer-b" });
   const head = h("div", { class: "drawer-h" });
   const close = () => { overlay.remove(); document.removeEventListener("keydown", onKey); onChange?.(); refreshKb(); };
-  const onKey = (e) => { if (e.key === "Escape") close(); };
+  const onKey = (e) => { if (!onTop(overlay)) return; if (e.key === "Escape") close(); else keepTab(e, overlay); };
   const overlay = h("div", { class: "overlay drawer-overlay", onmousedown: (e) => { if (e.target === overlay) close(); } },
     h("div", { class: "drawer", role: "dialog", "aria-modal": "true", "aria-label": "Review document" }, head, body));
   document.body.append(overlay);
   document.addEventListener("keydown", onKey);
+  setTimeout(() => head.querySelector('[aria-label="Close"]')?.focus(), 30);
 
   async function act(path, method = "post", msg) {
     try { await api[method](`/api/admin/documents/${id}${path}`); if (msg) toast(msg, "ok"); }
@@ -457,11 +481,14 @@ function clauseCard(c, d, onSaved) {
     onchange: (e) => save({ category: e.target.value }, "Category updated") });
   const sup = h("input", { class: "input", value: c.supersedes.join(", "), placeholder: "clause ids, e.g. TRV-1.1", style: { maxWidth: "320px", height: "32px" },
     onchange: (e) => save({ supersedes: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) }, "Amendment link updated") });
-  return h("div", { class: `clause ${c.included ? "" : "off"}` },
+  const diff = c.change?.diff.length ? c.change.diff : null;
+  return h("div", { class: `clause ${c.included ? "" : "off"} ${c.change ? "changed" : ""}` },
     h("div", { class: "clause-h" }, h("span", { class: "key" }, c.key), h("span", { class: "t" }, c.title),
+      c.change ? badge(c.change.kind === "new" ? "ok" : "upd", c.change.kind === "new" ? "New, not published yet" : "Changed, not published yet")
+        : c.updated ? badge("upd", `${c.updated.kind === "new" ? "Added" : "Updated"} ${when(c.updated.on)}`) : null,
       c.edited ? badge("brand", "edited by HR") : null,
       c.effective_from ? badge("info", `effective ${c.effective_from}`) : null,
-      switchEl(c.included ? "In knowledge base" : "Held back", c.included, (v) => save({ included: v }, v ? "Clause included" : "Clause held back"))),
+      switchEl(c.included ? "Used in answers" : "Held back", c.included, (v) => save({ included: v }, v ? "Clause included" : "Clause held back"))),
     h("div", { class: "clause-b" },
       c.flags.length ? h("div", { class: "alert bad", style: { gridColumn: "1 / -1" } }, h("div", {}, h("b", {}, "Held back for review. "), c.flags.join("; "), ". Include it only if the text is genuine policy.")) : null,
       h("span", { class: "k" }, "Category"), cat,
@@ -471,7 +498,9 @@ function clauseCard(c, d, onSaved) {
       c.limits.length ? h("span", { class: "k" }, "Limits found") : null,
       c.limits.length ? h("div", { class: "chips" }, c.limits.map((l) => h("span", { class: "chip static" },
         `${limitText(l)}${l.tier ? " · " + tierLabel(l.tier) : ""}${l.grades.length < d.grades.length ? " · " + rangeText(l.grades) : ""}${l.kind === "threshold" ? " (threshold)" : ""}`))) : null,
-      h("div", { class: "clause-text" }, c.body)));
+      c.change?.what.length ? h("span", { class: "k" }, "What changed") : null,
+      c.change?.what.length ? h("span", {}, c.change.what.join(", ")) : null,
+      diff ? h("div", { class: "clause-text" }, diffText(diff)) : h("div", { class: "clause-text" }, c.body)));
 }
 const rangeText = (g) => g.length > 1 ? `${g[0]}–${g[g.length - 1]}` : g[0];
 
@@ -1055,10 +1084,16 @@ const ACTIONS = {
   "announcement.create": ["Announcement posted", "info"], "announcement.update": ["Announcement edited", ""],
   "announcement.archive": ["Announcement archived", ""], "channel.create": ["Channel created", "info"],
   "channel.update": ["Channel updated", ""], "channel.message_removed": ["Message removed by HR", "warn"],
+  "claim.approved": ["Claim approved", "ok"], "claim.rejected": ["Claim rejected", "bad"],
+  "leave.request": ["Leave requested", "info"], "leave.approved": ["Leave approved", "ok"], "leave.rejected": ["Leave rejected", "bad"],
+  "leave.cancelled": ["Leave request cancelled", ""],
+  "guard.blocked": ["Prompt injection blocked", "bad"], "guard.held": ["Policy text held back", "warn"],
+  "guard.released": ["Held-back clause allowed by HR", "warn"],
 };
 const GROUPS = [["", "All activity"], ["auth.", "Sign-ins"], ["document.", "Documents"], ["clause.", "Clause edits"],
   ["kb.", "Publishing"], ["user.", "People"], ["parameters.", "Parameters"], ["settings.", "Settings"],
-  ["announcement.", "Announcements"], ["channel.", "Community"], ["review.", "Answer reviews"]];
+  ["announcement.", "Announcements"], ["channel.", "Community"], ["review.", "Answer reviews"],
+  ["claim.", "Claims"], ["leave.", "Leave"], ["guard.", "Prompt injection guard"]];
 const actionLabel = (a) => ACTIONS[a] || [a.replace(/[._]/g, " ").replace(/^\w/, (m) => m.toUpperCase()), ""];
 function detailText(d) {
   return Object.entries(d || {}).map(([k, v]) => `${k.replace(/_/g, " ")}: ${Array.isArray(v) ? (v.length ? v.join(", ") : "none")

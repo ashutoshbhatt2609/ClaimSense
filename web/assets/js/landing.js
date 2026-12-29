@@ -35,7 +35,7 @@
     const over = bill > cap;
     const gap = Math.abs(cap - bill);
 
-    $("r-total").textContent = rupees(bill);
+    $("r-total").textContent = $("bill-now").textContent = rupees(bill);
     $("r-city").textContent = CITY[tier];
     amount.setAttribute("aria-valuetext", rupees(bill));
 

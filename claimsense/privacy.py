@@ -21,7 +21,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from .db import utcnow
-from .models import ChannelMessage, Conversation, ConversationState, Message, ReviewItem, Turn, User
+from .models import ChannelMessage, Conversation, ConversationState, LeaveRequest, Message, ReviewItem, Turn, User
 
 
 def _delete_conversations(s: Session, conv_ids: list[str]) -> int:
@@ -80,6 +80,10 @@ def export_user(s: Session, user: User, retention_days: int) -> dict:
                                          "your_rating": {1: "helpful", -1: "not helpful"}.get(m.feedback)}
                                         for m in c.messages]} for c in convs],
         "community_posts": [{"channel_id": p.channel_id, "text": p.body, "at": iso(p.created_at)} for p in posts],
+        "leave_requests": [{"type": r.kind, "from": r.start_on, "to": r.end_on, "working_days": r.days, "reason": r.reason,
+                            "status": r.status, "decided_by": r.reviewer, "hr_note": r.decision_note,
+                            "requested_at": iso(r.requested_at)}
+                           for r in s.scalars(select(LeaveRequest).where(LeaveRequest.user_id == user.id).order_by(LeaveRequest.id))],
         "cost_log_rows_linked_to_you": turns,
     }
 

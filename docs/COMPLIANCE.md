@@ -25,7 +25,7 @@ The customer company decides why and how the data is used (Data Fiduciary). Whoe
 | Provider | What | Only if |
 |---|---|---|
 | Hosting (Google Cloud India, or Render in Singapore) | Everything, encrypted at rest | Always, except in the customer's own network |
-| Claude (Anthropic) | Masked question and policy clauses; uploaded policy PDFs; receipts, with the claim's amount, date, type, vendor and city and the employee's grade | `LLM_PROVIDER` is `claude` (receipts: unless `RECEIPT_READING=0` and `BILL_CHECK=0`). Opus 5.6 keeps data for 30 days |
+| Claude (Anthropic) | Masked question and policy clauses; uploaded policy PDFs; receipts, with the claim's amount, date, type, vendor and city and the employee's grade; the business name and area on a bill, for a web search (`PLACE_CHECK`) | `LLM_PROVIDER` is `claude` (receipts: unless `RECEIPT_READING=0` and `BILL_CHECK=0`). Opus 5.6 keeps data for 30 days |
 | Gemini (API or Vertex AI) | Masked question and policy clauses; receipts if `RECEIPT_READING` or `BILL_CHECK` is on | `LLM_PROVIDER` is `gemini` or `vertex`, or it is `claude` and Gemini is set up as the second choice |
 | Backup model provider | The same | `LLM_FALLBACK_URL` is set |
 | Google, Microsoft or Okta | Sign-in | Single sign-on is set up |

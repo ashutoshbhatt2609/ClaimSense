@@ -7,14 +7,14 @@ and remove other people's messages. Messages are PII-masked before they are stor
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .. import audit
+from .. import audit, holidays
 from ..community import CATEGORIES, audience_matches, audience_text, clean_audience, slugify
 from ..db import utcnow
 from ..models import (Announcement, AnnouncementReceipt, Channel, ChannelMessage, ChannelRead, Conversation, Message,
@@ -27,6 +27,7 @@ router = APIRouter(prefix="/api/community", tags=["community"])
 
 PAGE = 50
 FEED_LIMIT = 200
+AUTOMATIC = {"id": None, "name": "HR team", "role": "system", "department": "Sent automatically"}   # festival wishes
 
 
 def _iso(t: datetime | None) -> str | None:
@@ -108,7 +109,8 @@ def _announcement_out(a: Announcement, rec: AnnouncementReceipt | None, params, 
     return {"id": a.id, "title": a.title, "body": a.body, "category": a.category,
             "category_label": CATEGORIES.get(a.category, a.category.title()), "important": a.important,
             "requires_ack": a.requires_ack, "pinned": a.pinned, "audience": a.audience or {},
-            "audience_text": audience_text(a.audience, params.tier_label), "author": _person(a.author),
+            "audience_text": audience_text(a.audience, params.tier_label),
+            "author": AUTOMATIC if a.auto_key and a.author is None else _person(a.author),
             "created_at": _iso(a.created_at), "edited_at": _iso(a.updated_at) if edited else None,
             "archived": a.archived_at is not None, "read": rec is not None,
             "acked_at": _iso(rec.acked_at) if rec else None, "stats": stats}
@@ -247,6 +249,32 @@ def audience(request: Request, grades: str = "", tiers: str = "", departments: s
             "text": audience_text(aud, params.tier_label),
             "options": {"grades": params.grades, "tiers": [{"value": t, "label": params.tier_label(t)} for t in params.tiers],
                         "departments": depts}}
+
+
+# ================================================================== newsletter
+@router.get("/newsletter")
+def newsletter(request: Request, year: int | None = None, user: User = Depends(current_user),
+               s: Session = Depends(get_db)):
+    """One year on a page: its festivals and public holidays, and the announcements this person could see."""
+    today = holidays.today_in_india()
+    years = holidays.years(today)
+    year = today.year if year is None else year
+    if year not in years:
+        raise HTTPException(404, "There is no newsletter for that year")
+    start, end = (datetime(y, 1, 1, tzinfo=holidays.INDIA).replace(tzinfo=None) - holidays.INDIA.utcoffset(None)
+                  for y in (year, year + 1))
+    tier = _tier(_params(request), user)
+    news = s.scalars(select(Announcement).where(
+        Announcement.archived_at.is_(None), Announcement.auto_key.is_(None),      # a wish repeats its holiday
+        Announcement.created_at >= start, Announcement.created_at < end).order_by(Announcement.created_at))
+    ahead = [h for y in (today.year, today.year + 1) for h in holidays.for_year(y) if h["date"] >= today]
+    out = lambda h: {**h, "date": h["date"].isoformat()}  # noqa: E731
+    return {"year": year, "years": years, "today": today.isoformat(), "next": out(ahead[0]),
+            "complete": year in holidays.DATES, "holidays": [out(h) for h in holidays.for_year(year)],
+            "news": [{"id": a.id, "title": a.title, "body": a.body, "category": a.category,
+                      "category_label": CATEGORIES.get(a.category, a.category.title()), "created_at": _iso(a.created_at),
+                      "date": (a.created_at + timedelta(hours=5, minutes=30)).date().isoformat()}
+                     for a in news if audience_matches(a.audience, user, tier)]}
 
 
 # ================================================================== channels

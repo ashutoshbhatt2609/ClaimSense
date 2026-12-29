@@ -16,7 +16,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import func, select, update
@@ -26,11 +26,11 @@ from .. import audit
 from ..assistant.llm import can
 from ..costs import calls_cost
 from ..db import Database, utcnow
-from ..models import ClauseRow, ConfigEntry, Document, KBVersion
+from ..models import AuditLog, ClauseRow, ConfigEntry, Document, KBVersion
 from ..rag.retrieval import PolicyIndex
 from ..rag.store import get_store
 from ..storage import BlobStore
-from . import claude_pdf
+from . import changes, claude_pdf
 from .annotate import annotate, extract_limits, limit_conflicts, llm_annotate
 from .clause import Clause
 from .extract import SUPPORTED, ExtractionError, NoTextError, extract, pdf_pages
@@ -83,6 +83,7 @@ class Draft:
     version: str
     document_ids: list[int]
     limits: list[dict] = field(default_factory=list)
+    served: dict[int, str] = field(default_factory=dict)       # clause row id -> the id it is served under
 
 
 @dataclass
@@ -95,6 +96,11 @@ class Snapshot:
     ingest_cost_inr: float
     published_at: datetime | None
     build: dict = field(default_factory=dict)
+    changed: dict[str, dict] = field(default_factory=dict)      # clauses changed lately, by id; see changes.recent
+
+    @property
+    def updates(self) -> dict[str, dict]:
+        return changes.fresh(self.changed)
 
     @property
     def clauses(self) -> list[Clause]:
@@ -156,7 +162,9 @@ class KnowledgeBase:
             active_id = s.scalar(select(KBVersion.id).where(KBVersion.is_active).order_by(KBVersion.id.desc()).limit(1))
             if active_id is None or (not force and active_id == self._snap.id):
                 return
-            snap = self._build(s.get(KBVersion, active_id))
+            row = s.get(KBVersion, active_id)
+            snap = self._build(row)
+            snap.changed = self._changed(s, row)
         self._snap = snap
         log.info("Serving knowledge base %s (%d clauses)", snap.version, len(snap.clauses))
 
@@ -167,6 +175,20 @@ class KnowledgeBase:
         info = index.build(row.version)
         limits = [lim for c in clauses for lim in extract_limits(c, params)]
         return Snapshot(row.id, row.version, params, index, limits, row.ingest_cost_inr, row.published_at, info)
+
+    @staticmethod
+    def _changed(s: Session, row: KBVersion) -> dict[str, dict]:
+        """What was served in the last month is read from the audit log, because a rollback makes no new version."""
+        since = utcnow() - timedelta(days=changes.FRESH_DAYS)
+        log_ = select(AuditLog.ts, AuditLog.target).where(AuditLog.action.in_(("kb.publish", "kb.rollback")))
+        events = s.execute(log_.where(AuditLog.ts <= since).order_by(AuditLog.id.desc()).limit(1)).all()
+        events += s.execute(log_.where(AuditLog.ts > since).order_by(AuditLog.id.desc()).limit(40)).all()[::-1]
+        names = {target.removeprefix("kb:") for _, target in events}
+        rows = {v.version: v for v in s.scalars(select(KBVersion).where(KBVersion.version.in_(names)).order_by(KBVersion.id))}
+        live = [(ts, rows[v]) for ts, target in events if (v := target.removeprefix("kb:")) in rows]
+        if not live or live[-1][1].version != row.version:
+            live.append((row.published_at, row))
+        return changes.recent(live)
 
     @staticmethod
     def _active_row(s: Session) -> KBVersion | None:
@@ -216,7 +238,7 @@ class KnowledgeBase:
         s.add(doc)
         s.flush()
         if not defer:
-            self._process(s, doc, reading)
+            self._process(s, doc, reading, actor)
         audit.record(s, "document.upload", actor, f"document:{doc.id}",
                      {"filename": name, "status": doc.status, "clauses": len(doc.clauses)})
         return doc
@@ -241,7 +263,7 @@ class KnowledgeBase:
         reading = self._read(doc.filename, data)
         doc.clauses.clear()
         s.flush()
-        self._process(s, doc, reading)
+        self._process(s, doc, reading, actor)
         audit.record(s, "document.reprocess", actor, f"document:{doc.id}", {"clauses": len(doc.clauses)})
         return doc
 
@@ -266,7 +288,7 @@ class KnowledgeBase:
             if payload.get("reprocess"):
                 doc.clauses.clear()
                 s.flush()
-            self._process(s, doc, reading)
+            self._process(s, doc, reading, actor)
             audit.record(s, "document.reprocess" if payload.get("reprocess") else "document.processed", actor,
                          f"document:{doc.id}", {"status": doc.status, "clauses": len(doc.clauses)})
 
@@ -313,7 +335,7 @@ class KnowledgeBase:
             out.warnings.append(f"Claude did not read this file, so the usual rules split it: {why}")
         return out
 
-    def _process(self, s: Session, doc: Document, reading: Reading) -> None:
+    def _process(self, s: Session, doc: Document, reading: Reading, actor=None) -> None:
         # Added to what earlier runs of this document cost, so that a re-run cannot hide money from the monthly budget.
         doc.extraction_cost_inr = (doc.extraction_cost_inr or 0.0) + calls_cost(self.s, reading.calls)
         parsed, kind = reading.parsed, reading.kind
@@ -384,6 +406,10 @@ class KnowledgeBase:
         doc.warnings, doc.method = warnings, method
         doc.text_chars = sum(len(x.body) for x in parsed.sections)
         doc.status, doc.error, doc.updated_at = "ready", None, utcnow()
+        held = [c.key for c in doc.clauses if c.flags]
+        if held:                                         # the guard kept these out of the knowledge base
+            s.flush()
+            audit.record(s, "guard.held", actor, f"document:{doc.id}", {"where": "uploaded policy file", "clauses": held[:20]})
 
     def _draft_texts(self, s: Session, exclude: int | None = None) -> tuple[list[str], list[str]]:
         q = (select(ClauseRow.title, ClauseRow.body, ClauseRow.category).join(Document)
@@ -405,6 +431,7 @@ class KnowledgeBase:
             if clash := grade_clash([f"{r.title}. {r.body}" for r in d.clauses if r.included], params):
                 warnings.append(f"“{d.title}”: {clash}")
         seen: set[str] = set()
+        served: dict[int, str] = {}
         for d, r in rows:
             key, n = r.key, 2
             while key in seen:
@@ -412,6 +439,7 @@ class KnowledgeBase:
             if key != r.key:
                 warnings.append(f"Clause id {r.key} in “{d.title}” is used twice; served as {key}")
             seen.add(key)
+            served[r.id] = key
             if r.grades and set(r.grades) - set(params.grades):
                 warnings.append(f"{key} names grades outside the grade scheme: {sorted(set(r.grades) - set(params.grades))}")
             grades = [g for g in params.grades if g in (r.grades or params.grades)] or list(params.grades)
@@ -433,7 +461,13 @@ class KnowledgeBase:
         core = {k: v for k, v in params.to_dict().items() if k != "sources"}
         version = hashlib.sha1(json.dumps({"c": [c.to_dict() for c in clauses], "p": core}, sort_keys=True,
                                           ensure_ascii=False).encode()).hexdigest()[:10]
-        return Draft(clauses, params, extracted, notes, warnings, version, [d.id for d in docs], limits)
+        return Draft(clauses, params, extracted, notes, warnings, version, [d.id for d in docs], limits, served)
+
+    def draft_changes(self, s: Session, draft: Draft) -> list[dict]:
+        """What publishing the draft would change for employees. Empty before the first publish."""
+        active = self._active_row(s)
+        return changes.compare(active.clauses, [c.to_dict() for c in draft.clauses], active.params,
+                               draft.params.to_dict()) if active else []
 
     def draft_limits(self, draft: Draft) -> list[dict]:
         return draft.limits
@@ -457,10 +491,13 @@ class KnowledgeBase:
             s.execute(update(KBVersion).values(is_active=False))
             row.is_active = True
             s.add(row)
+            found = changes.compare(active.clauses, row.clauses, active.params, row.params) if active else []
             audit.record(s, "kb.publish", actor, f"kb:{d.version}",
-                         {"clauses": len(d.clauses), "documents": len(d.document_ids), "warnings": d.warnings[:20]})
+                         {"clauses": len(d.clauses), "documents": len(d.document_ids), "warnings": d.warnings[:20],
+                          **{kind: [c["id"] for c in found if c["kind"] == kind][:40] for kind in ("new", "changed", "removed")}})
             s.commit()
             snap.id, snap.ingest_cost_inr, snap.published_at = row.id, row.ingest_cost_inr, row.published_at
+            snap.changed = self._changed(s, row)
             self._snap, self._checked = snap, time.monotonic()
             log.info("Published knowledge base %s (%d clauses)", d.version, len(d.clauses))
             return row
@@ -486,7 +523,7 @@ class KnowledgeBase:
             "pending": active is None or active.version != d.version,
             "processing": s.scalar(select(func.count(Document.id)).where(Document.status == "processing")) or 0,
             "draft": {"version": d.version, "clauses": len(d.clauses), "documents": len(d.document_ids),
-                      "warnings": d.warnings, "notes": d.notes},
+                      "warnings": d.warnings, "notes": d.notes, "changes": [{"id": c["id"], "kind": c["kind"]} for c in self.draft_changes(s, d)]},
             "versions": [_version_info(v) for v in versions],
             "ingestion_spend_inr": total_ingest,
         }

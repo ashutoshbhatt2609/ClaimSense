@@ -1,6 +1,7 @@
 """Prompt assembly. The trimming lever swaps the verbose prompt for a compact one and sends only relevant sentences."""
 from __future__ import annotations
 
+from ..guard import fence
 from ..rag.text import sentences, tokens
 
 VERBOSE_SYSTEM = """You are ClaimSense, the HR policy assistant for our company. Your job is to help employees
@@ -37,25 +38,27 @@ def _relevant_sentences(question: str, text: str, grade, tier, params, keep: int
 
 
 def build(question: str, hits, profile: dict, tier, state: dict, trimming: bool, params) -> tuple[str, str]:
+    # Everything below is data that people typed or uploaded. It is fenced, so none of it can close the <clauses>
+    # block or pose as a new role (guard.py).
     grade = profile.get("grade")
-    who = (f"Employee profile: grade {grade or 'unknown'}, city {profile.get('city') or 'unknown'} "
+    who = (f"Employee profile: grade {fence(grade) or 'unknown'}, city {fence(profile.get('city')) or 'unknown'} "
            f"({params.tier_label(tier) if tier else 'unknown tier'}).")
     blocks = []
     for h in hits:
         c = h.clause
         scope = "" if len(c.grades) == len(params.grades) else f" (grades {params.grade_range_text(c.grades)} only)"
         if trimming:
-            blocks.append(f"[{c.id}] {c.title}{scope}: {_relevant_sentences(question, c.body, grade, tier, params)}")
+            blocks.append(f"[{c.id}] {fence(c.title)}{scope}: {fence(_relevant_sentences(question, c.body, grade, tier, params))}")
         else:
             note = f" (NOTE: superseded by {h.superseded_by})" if h.superseded_by else ""
-            blocks.append(f"[{c.id}] {c.title}{scope} — policy {c.policy} v{c.version}{note}\n{c.body}")
+            blocks.append(f"[{c.id}] {fence(c.title)}{scope} — policy {fence(c.policy)} v{c.version}{note}\n{fence(c.body)}")
     if trimming:
-        history = f"Conversation so far: {state['summary']}" if state.get("summary") else ""
+        history = f"Conversation so far: {fence(state['summary'])}" if state.get("summary") else ""
         system = COMPACT_SYSTEM
     else:
-        history = "\n".join(f"Employee: {q}\nAssistant: {a}" for q, a in state.get("history", []))
+        history = "\n".join(f"Employee: {fence(q)}\nAssistant: {fence(a)}" for q, a in state.get("history", []))
         history = f"Full conversation history:\n{history}" if history else ""
         system = VERBOSE_SYSTEM
     clauses = "<clauses>\n" + "\n\n".join(blocks) + "\n</clauses>"
-    user = "\n\n".join(x for x in [who, history, clauses, f"Question: {question}"] if x)
+    user = "\n\n".join(x for x in [who, history, clauses, f"Question: {fence(question)}"] if x)
     return system, user

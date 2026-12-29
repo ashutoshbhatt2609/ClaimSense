@@ -1,0 +1,53 @@
+/* The Newsletter: one sheet for the whole year, a row per month, holidays first and HR's news under them. */
+.nl { width: 100%; max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; padding: 6px 0 28px; }
+.page .nl { margin: 0; }
+.nl-next { display: flex; align-items: center; gap: 20px; padding: 20px 24px; }
+.nl-next .day { font-size: 46px; font-weight: 500; line-height: 1; letter-spacing: -2px; color: var(--accent); }
+.nl-next b { display: block; font-size: 19px; font-weight: 550; letter-spacing: -.3px; }
+.nl-next .in { margin-left: auto; white-space: nowrap; }
+.nl-month { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 8px 20px; padding: 22px 24px; scroll-margin-top: 8px; }
+.nl-month + .nl-month { border-top: 1px solid var(--line-2); }
+.nl-month h2 { font-size: 20px; font-weight: 550; letter-spacing: -.4px; padding-top: 3px; }
+.nl-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 4px 20px; }
+.nl-day { display: flex; align-items: center; gap: 14px; padding: 6px 0; min-width: 0; }
+.nl-day .d { width: 34px; flex: none; text-align: right; font-size: 22px; font-weight: 500; letter-spacing: -.6px; line-height: 1.1; }
+.nl-day .n { font-weight: 500; line-height: 1.35; }
+.nl-day .w { font-size: 12.5px; color: var(--muted); }
+.nl-day.past .d { color: var(--muted); }
+.nl-day.past .n { color: var(--ink-2); font-weight: 450; }
+.nl-day.now { background: var(--accent); color: var(--accent-ink); border-radius: 14px; padding: 8px 12px 8px 0; }
+.nl-day.now .w { color: inherit; }
+.nl-news { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.nl-news details { background: var(--surface-2); border-radius: 14px; }
+.nl-news summary { display: flex; align-items: center; gap: 10px; padding: 11px 14px; cursor: pointer; list-style: none; }
+.nl-news summary::-webkit-details-marker { display: none; }
+.nl-news summary svg { width: 16px; height: 16px; color: var(--muted); }
+.nl-news summary .t { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.nl-news summary .chev { transition: transform .18s ease-out; }
+.nl-news details[open] .chev { transform: rotate(90deg); }
+.nl-news .body { padding: 0 14px 14px 40px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; color: var(--ink-2); }
+.nl-note { padding: 0 6px; max-width: 760px; }
+@media (max-width: 760px) {
+  .nl-month { grid-template-columns: minmax(0, 1fr); padding: 18px 16px; }
+  .nl-list { grid-template-columns: minmax(0, 1fr); }
+  .nl-day .d { width: 28px; text-align: left; }
+  .nl-day.now { padding-left: 12px; }
+  .nl-next { padding: 18px 16px; gap: 14px; flex-wrap: wrap; }
+  .nl-next .in { margin-left: 0; }
+  .nl-news summary { flex-wrap: wrap; }
+  .nl-news summary .t { flex: 1 1 calc(100% - 40px); }
+  .nl-news summary .chev { margin-left: auto; }
+  .nl-news .body { padding-left: 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .nl-news summary .chev { transition: none; } }
+
+/* Five sections now share the tab bar, so the date gives up its place a little earlier and phone labels are smaller. */
+@media (max-width: 1460px) { .topbar .date { display: none; } }
+@media (max-width: 480px) {
+  .topbar .views button { padding: 0 3px; font-size: 12px; }
+  /* logo, list, limits, HR admin, moon and account stay on one line */
+  .app .topbar { column-gap: 3px; }
+  .topbar .wordmark { font-size: 20px; }
+  .topbar .btn.icon { width: 34px; }
+  .topbar .btn.sm { width: 36px; }
+}

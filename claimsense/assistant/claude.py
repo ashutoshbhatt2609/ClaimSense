@@ -1,7 +1,8 @@
 """Claude, through Anthropic's official Python SDK. Used when LLM_PROVIDER=claude; Gemini stands behind it.
 
-Claude is asked in four places only: reading a policy PDF into clauses, checking a new claim for HR, reading a receipt
-into the claim form, and chat questions that the saved answers and the limits table cannot settle.
+Claude is asked in five places only: reading a policy PDF into clauses, checking a new claim for HR, looking up on the web
+whether the business on that claim's bill exists, reading a receipt into the claim form, and chat questions that the saved
+answers and the limits table cannot settle.
 
 The small model (Haiku) answers simple questions and reads receipts, without thinking first. The strong model (Opus)
 does the rest. It always thinks, and its thinking counts towards max_tokens, so its limits are far larger than the
@@ -92,9 +93,9 @@ class ClaudeLLM:
 
     # ------------------------------------------------------------------ one request
     def _call(self, system: str, content, model: str, max_tokens: int, effort: str = "low", schema: dict | None = None,
-              timeout: float | None = None, deadline: float | None = None) -> tuple[str, int, int]:
-        """`timeout` is how long to wait for a reply. With `deadline` the reply is streamed, for long ones: it may take
-        that many seconds in all."""
+              timeout: float | None = None, deadline: float | None = None, tools: list | None = None):
+        """(text, tokens in, tokens out). `timeout` is how long to wait for a reply. With `deadline` the reply is streamed,
+        for long ones: it may take that many seconds in all. With `tools` the whole reply is returned in place of its text."""
         import anthropic
 
         small = model.startswith("claude-haiku")
@@ -107,6 +108,8 @@ class ClaudeLLM:
             request |= {"betas": [_FALLBACK_BETA], "fallbacks": "default"}
         if timeout:
             request["timeout"] = timeout
+        if tools:
+            request["tools"] = tools
 
         if not self.slots.acquire(timeout=10):          # back-pressure: never queue forever behind a slow provider
             raise LLMUnavailable("too many model calls in flight")
@@ -132,7 +135,7 @@ class ClaudeLLM:
         text = "".join(b.text for b in reply.content if b.type == "text")
         if not text.strip():
             raise ClaudeFailed("empty reply", tokens)
-        return text, *tokens
+        return (reply if tools else text), *tokens
 
     @staticmethod
     def _stream(messages, request: dict, deadline: float):
@@ -183,6 +186,25 @@ class ClaudeLLM:
         content = [self._file(data, mime), {"type": "text", "text": user}]
         text, pt, ot = self._call(system, content, model, max_tokens, "low", schema, timeout)
         return self._json(text), pt, ot
+
+    def look_up(self, system: str, user: str, model: str, searches: int = 2, timeout: float = 60) -> tuple[str, int, int]:
+        """Answer with the help of a web search. Returns JSON: the reply's own object under "reply", the pages the search
+        really returned under "pages", and how many searches were paid for. No schema is sent, because search results
+        come with citations. A reply cannot pause for long with so few searches, so a paused one counts as failed."""
+        tool = {"type": "web_search_20250305", "name": "web_search", "max_uses": searches,
+                "user_location": {"type": "approximate", "country": "IN"}}
+        reply, pt, ot = self._call(system, user, model, 1000 if model.startswith("claude-haiku") else 8000,
+                                   "medium", timeout=timeout, tools=[tool])
+        pages = {}
+        for block in reply.content:
+            if block.type == "web_search_tool_result" and isinstance(block.content, list):     # an error is not a list
+                pages |= {r.url: r.title for r in block.content}
+        used = getattr(reply.usage, "server_tool_use", None)
+        try:
+            said = json.loads(self._json("".join(b.text for b in reply.content if b.type == "text")))
+        except json.JSONDecodeError:
+            said = {}
+        return json.dumps({"reply": said, "pages": pages, "searches": used.web_search_requests if used else 0}), pt, ot
 
     def read_policy(self, system: str, user: str, model: str, data: bytes, schema: dict,
                     deadline: float) -> tuple[str, int, int]:

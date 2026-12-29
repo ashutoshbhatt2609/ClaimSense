@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 
-from . import analytics, audit
+from . import analytics, audit, holidays
 from .assistant import bill_check
 from .assistant.llm import get_llm
 from .assistant.prewarm import Prewarmer
@@ -126,6 +126,7 @@ class Services:
         if restored:
             log.info("Put back %d saved answers", restored)
         self.housekeeping()
+        self.festival_wishes()
         threading.Thread(target=self._housekeeping_loop, name="housekeeping", daemon=True).start()
         self.jobs.start()
 
@@ -154,11 +155,23 @@ class Services:
             log.warning("Housekeeping skipped: %s", e.__class__.__name__)
             return {}
 
+    def festival_wishes(self) -> int:
+        """Wish everyone in Announcements if today is a festival in India. Runs at start and then every hour."""
+        if not self.settings.festival_wishes:
+            return 0
+        try:
+            with self.db.session() as s:
+                return holidays.post_wishes(s, holidays.today_in_india())
+        except OperationalError as e:
+            log.warning("Festival wishes skipped: %s", e.__class__.__name__)
+            return 0
+
     def _housekeeping_loop(self) -> None:
         hours = 0
         while not self._stopping.wait(3600):
             hours += 1
             try:
+                self.festival_wishes()
                 audit.seal(self.db, self.settings.audit_signing_key)
                 if hours % self.HOUSEKEEPING_HOURS == 0:
                     self.housekeeping()

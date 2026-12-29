@@ -152,6 +152,8 @@ class Settings:
     job_timeout_seconds: int = field(default_factory=lambda: int(_f("JOB_TIMEOUT_SECONDS", 600)))
     # Delete chats untouched for this many days and anonymise their cost-log rows (0 = keep until deleted).
     chat_retention_days: int = field(default_factory=lambda: int(_f("CHAT_RETENTION_DAYS", 0)))
+    # Post a wish in Announcements on each festival and public holiday (claimsense/holidays.py).
+    festival_wishes: bool = field(default_factory=lambda: _b("FESTIVAL_WISHES", True))
     # Observability. /metrics needs METRICS_TOKEN as a Bearer token (in production it is off without one).
     metrics_token: str = field(default_factory=lambda: _env("METRICS_TOKEN", ""))
     otel_endpoint: str = field(default_factory=lambda: _env("OTEL_EXPORTER_OTLP_ENDPOINT", ""))
@@ -180,6 +182,9 @@ class Settings:
     # the receipt to the model provider, so they are off until switched on, or until LLM_PROVIDER=claude is chosen.
     receipt_reading: bool = field(default_factory=lambda: _b("RECEIPT_READING", _env("LLM_PROVIDER", "") == "claude"))
     bill_check: bool = field(default_factory=lambda: _b("BILL_CHECK", _env("LLM_PROVIDER", "") == "claude"))
+    # Part of the bill check: look up on the web whether the business on the bill exists. Needs Claude. Only the business
+    # name and its area are searched for.
+    place_check: bool = field(default_factory=lambda: _b("PLACE_CHECK", True))
 
     # ---- Quality thresholds ----
     cache_threshold: float = field(default_factory=lambda: _f("CACHE_THRESHOLD", 0.86))

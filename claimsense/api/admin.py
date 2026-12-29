@@ -14,9 +14,10 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .. import audit
+from .. import audit, guard
 from ..config import ROOT, Levers
 from ..db import utcnow
+from ..kb import changes
 from ..models import AuditLog, ClauseRow, Conversation, Document, KBVersion, Message, User
 from ..security import new_token, token_hash
 from .deps import client_ip, get_db, require_admin, services
@@ -45,7 +46,7 @@ def _doc_out(d: Document, live_ids: set[int], with_clauses: bool = False) -> dic
 def _clause_out(c: ClauseRow) -> dict:
     return {"id": c.id, "key": c.key, "title": c.title, "body": c.body, "category": c.category,
             "grades": c.grades, "tiers": c.tiers, "supersedes": c.supersedes or [], "effective_from": c.effective_from,
-            "flags": c.flags or [], "included": c.included, "edited": c.edited, "limits": []}
+            "flags": c.flags or [], "included": c.included, "edited": c.edited, "limits": [], "change": None, "updated": None}
 
 
 def _live_ids(s: Session) -> set[int]:
@@ -98,14 +99,23 @@ def _get_doc(s: Session, doc_id: int) -> Document:
 @router.get("/documents/{doc_id}")
 def get_document(doc_id: int, request: Request, s: Session = Depends(get_db)):
     d = _get_doc(s, doc_id)
-    draft = services(request).kb.draft(s)
+    kb = services(request).kb
+    draft = kb.draft(s)
     out = _doc_out(d, _live_ids(s), with_clauses=True)
+    # against the live version, and, for what is live already, what the latest publishes changed
+    change = {c["id"]: c for c in kb.draft_changes(s, draft)}
+    updated = kb.current().updates
+    body = {c.id: c.body for c in draft.clauses}
     lims: dict[str, list] = {}
     for lim in services(request).kb.draft_limits(draft):
         lims.setdefault(lim["clause"], []).append(lim)
     for c in out["clause_list"]:
+        key = draft.served.get(c["id"])                # not c["key"]: two documents can use the same one
+        if key:
+            c["change"] = changes.with_diff(change.get(key), body[key])
+            c["updated"] = {k: updated[key][k] for k in ("kind", "on")} if out["live"] and key in updated else None
         c["limits"] = [{"amount": x["amount"], "unit": x["unit"], "tier": x["tier"], "grades": x["grades"],
-                        "kind": x["kind"]} for x in lims.get(c["key"], [])]
+                        "kind": x["kind"]} for x in lims.get(key or c["key"], [])]
     out["grades"], out["tiers"] = draft.params.grades, draft.params.tiers
     return out
 
@@ -218,10 +228,14 @@ def patch_clause(clause_id: int, body: ClausePatch, request: Request, admin: Use
     if "category" in changes:
         c.category = re.sub(r"[^a-z0-9_]", "_", changes["category"].strip().lower()).strip("_") or "general"
     if "title" in changes:
+        if guard.scan(changes["title"]):          # HR's own typing goes into prompts too
+            raise HTTPException(400, "This title reads like an instruction to the assistant. Please use the clause's real title.")
         c.title = changes["title"].strip()
     if "supersedes" in changes:
         c.supersedes = [x.strip() for x in changes["supersedes"] or [] if x.strip()][:10]
     if "included" in changes:
+        if changes["included"] and not c.included and c.flags:      # a person in HR let a held-back clause through
+            audit.record(s, "guard.released", admin, f"clause:{c.key}", {"flags": len(c.flags)}, client_ip(request))
         c.included = bool(changes["included"])
     c.edited = True
     c.document.updated_at = utcnow()
@@ -234,6 +248,15 @@ def patch_clause(clause_id: int, body: ClausePatch, request: Request, admin: Use
 @router.get("/kb")
 def kb_status(request: Request, s: Session = Depends(get_db)):
     return services(request).kb.status(s)
+
+
+@router.get("/kb/changes")
+def kb_changes(request: Request, s: Session = Depends(get_db)):
+    """What publishing the draft would change, with the words marked. Apart from /kb, which every HR page asks for."""
+    kb = services(request).kb
+    d = kb.draft(s)
+    body = {c.id: c.body for c in d.clauses}
+    return [changes.with_diff(c, body.get(c["id"], "")) for c in kb.draft_changes(s, d)]
 
 
 @router.post("/kb/publish")
@@ -603,6 +626,9 @@ def console_chat(body: ConsoleChatIn, request: Request, admin: User = Depends(re
     levers = Levers.from_dict(body.levers) if body.levers is not None else live_levers(s)
     s.commit()                                   # hold no connection while the model answers
     result = svc.assistant.chat(conv.id, text, profile, levers, run="console", user_id=admin.id, db=s)
+    if "guardrail" in result["route_reason"]:
+        audit.record(s, "guard.blocked", admin, "assistant", {"where": "test console",
+                     "kind": guard.kinds(text) or ["reply withheld"]}, client_ip(request))
     conv.updated_at = utcnow()
     s.add(conv)
     s.commit()

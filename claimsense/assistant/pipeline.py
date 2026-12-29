@@ -11,6 +11,7 @@ import time
 import uuid
 
 from ..config import Levers, Settings
+from .. import guard
 from ..costs import Ledger, Meter
 from ..kb.annotate import scan_injection
 from ..kb.knowledge import KnowledgeBase
@@ -195,6 +196,10 @@ class Assistant:
             if not ok:
                 return self._finish(ctx, full_q, "fallback", FALLBACK, [], model, f"{reason}; {why}", grounded=False,
                                     hits=hits)
+            if model != "extractive" and guard.leaked(res.answer, system):
+                # Last line of the guard: a reply that repeats its instructions or took orders is never shown or cached.
+                return self._finish(ctx, full_q, "fallback", FALLBACK, [], model,
+                                    f"{reason}; guardrail: reply withheld", grounded=False, hits=hits)
 
             if trial and self.rollout is not None and model != "extractive" and self.rollout.picks("shadow", trial):
                 self.rollout.shadow(system, user, model, gen, res.citations)

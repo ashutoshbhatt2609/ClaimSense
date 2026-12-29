@@ -1,0 +1,58 @@
+/* Leave requests: the "Your leave" card on the Newsletter page and HR's Leave requests page.
+   No colours of its own: everything comes from the page's variables, so day and night both work. */
+.lv { display: flex; flex-direction: column; gap: 16px; padding: 22px 24px; }
+.lv-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
+.lv-head > div { flex: 1 1 260px; min-width: 0; }
+.lv-head h2 { font-size: 20px; font-weight: 550; letter-spacing: -.4px; }
+.lv-head .btn svg { width: 16px; height: 16px; }
+.lv-head .btn[hidden] { display: none; }                         /* the form is open: its own buttons take over */
+
+.lv-form { display: flex; flex-direction: column; gap: 14px; padding: 18px; border-radius: 16px; background: var(--surface-2); }
+.lv-fields { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 14px; }
+.lv-form .alert { margin: 0; }
+.lv-form .alert[hidden] { display: none; }
+.lv-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+.lv-list { list-style: none; margin: 0; padding: 0; }
+.lv-row { display: grid; grid-template-columns: 190px minmax(0, 1fr) auto; gap: 6px 20px; align-items: start; padding: 14px 0; }
+.lv-row + .lv-row { border-top: 1px solid var(--line-2); }
+.lv-row:last-child { padding-bottom: 0; }
+.lv-when { display: flex; flex-direction: column; gap: 2px; }
+.lv-when b { font-weight: 550; letter-spacing: -.2px; }
+.lv-why p { margin: 0; overflow-wrap: anywhere; line-height: 1.5; }
+.lv-why p + p { margin-top: 4px; }
+.lv-state { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+
+.lv-empty { padding: 18px 0 6px; text-align: center; }
+.lv-empty .ico { display: grid; place-items: center; width: 44px; height: 44px; margin: 0 auto 12px; border-radius: 14px; background: var(--surface-2); color: var(--ink-2); }
+.lv-empty .ico svg { width: 20px; height: 20px; }
+.lv-empty b { display: block; font-weight: 550; }
+.lv-empty p { margin: 4px 0 0; }
+
+/* HR page */
+.lv-page { width: 100%; max-width: 980px; display: flex; flex-direction: column; gap: 14px; }
+.lv-page .seg .pill-count { margin-left: 6px; }
+.lv-cards { display: flex; flex-direction: column; gap: 12px; }
+.lv-card { display: flex; flex-direction: column; gap: 10px; padding: 18px 20px; }
+.lv-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.lv-top > div { min-width: 0; overflow-wrap: anywhere; }
+.lv-card .lv-when { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.lv-dates { font-size: 22px; font-weight: 500; letter-spacing: -.4px; }
+.lv-reason { margin: 0; padding: 10px 14px; border-radius: 12px; background: var(--surface-2); overflow-wrap: anywhere; line-height: 1.5; }
+.lv-card .small { margin: 0; }
+
+@media (max-width: 760px) {
+  .lv { padding: 18px 16px; }
+  .lv-fields { grid-template-columns: minmax(0, 1fr); }
+  .lv-row { grid-template-columns: minmax(0, 1fr); }
+  .lv-state { flex-direction: row; align-items: center; justify-content: space-between; }
+  .lv-head .btn { width: 100%; justify-content: center; }
+  .lv-dates { font-size: 20px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .lv-form { animation: lv-open .22s cubic-bezier(.2, 0, 0, 1); }
+  .lv-row.fresh { animation: lv-in .5s cubic-bezier(.2, 0, 0, 1); }
+  @keyframes lv-open { from { opacity: 0; transform: translateY(-6px); } }
+  @keyframes lv-in { from { opacity: 0; transform: translateY(8px); } }
+}

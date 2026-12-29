@@ -26,6 +26,7 @@ def make_settings(tmp_path: Path) -> Settings:
     s.demo_password = EMPLOYEE_PASSWORD
     s.seed_sample_policies, s.kb_refresh_seconds, s.cookie_secure = True, 0.0, False
     s.prewarm_questions = 0          # no background threads in tests; test_prewarm turns it on
+    s.festival_wishes = False        # or tests would count one announcement more on a festival; see test_holidays
     s.job_mode = "inline"            # uploads processed in the request; test_jobs covers background mode
     return s
 

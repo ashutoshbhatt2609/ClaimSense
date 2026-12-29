@@ -1,0 +1,58 @@
+/* Night mode for the pages after sign-in. The light look in app.css is untouched: everything here applies only while
+   theme.js or the moon button has set data-theme="night" on <html>. Most of it is the same variables, darker. */
+html[data-theme="night"] {
+  --bg: #17181b; --bg-2: #1d1f23; --surface: #222428; --surface-2: #2a2c31; --surface-3: #32353b;
+  --ink: #eceef1; --ink-2: #c6c9cf; --muted: #9a9fa9; --line: #3a3d44; --line-2: #303339;
+  --brand-2: #bcaafc; --brand-soft: #302a4a; --brand-line: #51457f;
+  --dark: #2f3238; --dark-2: #3e4249;
+  --ok: #72cb97; --ok-soft: #1f3529; --warn: #e6b262; --warn-soft: #3b2f1b; --bad: #f29191; --bad-soft: #452727;
+  --info: #97b5f6; --info-soft: #232f4b;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 20px rgba(0, 0, 0, .22);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, .55);
+  --glass: rgba(42, 44, 49, .7); --glass-cool: rgba(23, 24, 27, .72); --glass-dark: rgba(66, 70, 78, .88);
+  --glass-rim: inset 0 1px 0 rgba(255, 255, 255, .1), inset 0 0 0 1px rgba(255, 255, 255, .06);
+  color-scheme: dark;
+}
+@media (prefers-reduced-transparency: reduce) { html[data-theme="night"] { --glass: var(--surface); --glass-cool: var(--bg); --glass-dark: #42464e; } }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html[data-theme="night"] { --glass: var(--surface); --glass-cool: var(--bg); --glass-dark: #42464e; }
+}
+
+/* Filled with the ink colour, which is now light, so their text turns dark. */
+[data-theme="night"] :is(.btn.primary, .btn.primary:hover, .chip.on, .chip.static.on:hover, .badge.dark, .seg button.on, .chart .tip, .clause-h .key, .me .bubble) { color: #15161a; }
+[data-theme="night"] .btn.primary:hover { background: #fff; border-color: #fff; }
+[data-theme="night"] .kpi.hl { background: var(--dark); }
+[data-theme="night"] .btn.danger.solid { background: #b83a3a; border-color: #b83a3a; }
+[data-theme="night"] .switch .track { background: #51555e; }
+[data-theme="night"] .switch input:checked + .track { background: var(--accent); }
+[data-theme="night"] .switch input:checked + .track::after { background: #15161a; }
+[data-theme="night"] .dropzone .ico { color: var(--accent-ink); }
+[data-theme="night"] .fb button.on { color: var(--accent-ink); }
+
+/* Light greys that app.css writes out instead of using a variable. */
+[data-theme="night"] :is(.btn, .chip):hover { border-color: #51555e; }
+[data-theme="night"] .btn.ghost:hover { border-color: transparent; }
+[data-theme="night"] :is(.card-h, .chat-h) h2::before { color: #5b6069; }
+[data-theme="night"] .ava { box-shadow: 0 0 0 2px var(--surface); }
+[data-theme="night"] .topbar .date { border-color: var(--line); }
+[data-theme="night"] .dropzone, [data-theme="night"] .clause.off { border-color: #51555e; outline-color: #51555e; }
+[data-theme="night"] .bar .fill.gold { background: #9a9fa9; }
+[data-theme="night"] .chart .col { background-image: linear-gradient(to bottom, #4a4e56 40%, transparent 0); }
+[data-theme="night"] .chart .stick { background: #444850; }
+[data-theme="night"] .chart .col.hi .stick { box-shadow: none; }      /* its purple shadow would glow on a dark page */
+[data-theme="night"] .chart .col:hover .stick { background: #6a5aa8; }
+[data-theme="night"] .bot.clarify .bubble { background: #33351c; border-color: #54582a; }
+[data-theme="night"] .answered-status span { color: var(--ok); }
+
+/* Glass parts */
+[data-theme="night"] .overlay { background: rgba(0, 0, 0, .5); }
+[data-theme="night"] :is(.modal, .menu-pop, .drawer-h) { --muted: #b0b5be; }
+[data-theme="night"] .drawer-h { background: rgba(255, 255, 255, .05); }
+[data-theme="night"] :is(.modal-f, .menu-pop .head) { border-color: rgba(255, 255, 255, .1); }
+[data-theme="night"] .modal .input:not(:focus) { background: rgba(0, 0, 0, .24); border-color: rgba(255, 255, 255, .14); }
+[data-theme="night"] .menu-pop button:hover { background: rgba(255, 255, 255, .09); }
+[data-theme="night"] .usercard .menu-pop { background: rgba(47, 50, 56, .97); }
+[data-theme="night"] .nav a.active { background: rgba(255, 255, 255, .09); }
+[data-theme="night"] .chat > .log + .composer form { border-color: rgba(255, 255, 255, .12); }
+[data-theme="night"] .chat > .log + .composer form:focus-within { border-color: var(--brand); }
+[data-theme="night"] .toast.bad { background: rgba(176, 52, 52, .94); }

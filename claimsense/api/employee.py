@@ -13,10 +13,11 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import audit
+from .. import audit, guard
 from ..config import Levers
 from ..privacy import erase_history, export_user
 from ..db import utcnow
+from ..kb import changes
 from ..kb.knowledge import KnowledgeBase, Snapshot
 from ..kb.params import GAZETTEER
 from ..models import Conversation, ConversationState, Message, User
@@ -61,7 +62,7 @@ def forget_levers(s: Session) -> None:
 
 def entitlements(snap: Snapshot, grade: str | None, city: str | None) -> list[dict]:
     """The employee's own limits, worked out from the published clauses. Deterministic: no LLM call."""
-    params = snap.params
+    params, updates = snap.params, snap.updates
     tier = params.tier_of(city) if city else None
     replaced = {t for c in snap.clauses if c.matches(grade, tier) for t in c.supersedes}
     groups: dict[str, dict] = {}
@@ -78,7 +79,8 @@ def entitlements(snap: Snapshot, grade: str | None, city: str | None) -> list[di
                                            "items": []})
         g["items"].append({"clause": c.id, "title": c.title, "amount": lim["amount"], "unit": lim["unit"],
                            "tier": params.tier_label(lim["tier"]) if lim["tier"] else None, "eligible": eligible,
-                           "text": lim["text"], "effective_from": c.effective_from})
+                           "text": lim["text"], "effective_from": c.effective_from,
+                           "updated": updates.get(c.id, {}).get("kind")})
     for g in groups.values():
         seen, items = set(), []
         for it in g["items"]:
@@ -93,11 +95,14 @@ def entitlements(snap: Snapshot, grade: str | None, city: str | None) -> list[di
 @router.get("/home")
 def home(request: Request, user: User = Depends(current_user)):
     snap = services(request).kb.current()
+    updates = snap.updates
     cats = {c.category for c in snap.clauses}
     order = [c for c in PREFERRED if c in cats] + sorted(c for c in cats if c in SUGGESTIONS and c not in PREFERRED)
     tier = snap.params.tier_of(user.city) if user.city else None
     return {
         "kb_version": snap.version, "clauses": len(snap.clauses),
+        "updates": [{"id": c.id, "title": c.title, "kind": updates[c.id]["kind"], "on": updates[c.id]["on"]}
+                    for c in snap.clauses if c.id in updates and c.matches(user.grade, tier)],
         "suggestions": [SUGGESTIONS[c] for c in order][:6],
         "profile": {"grade": user.grade, "city": user.city, "tier": snap.params.tier_label(tier) if tier else None,
                     "department": user.department},
@@ -136,6 +141,9 @@ def _run_turn(svc, user: User, conversation_id: str | None, text: str, removed: 
     result = svc.assistant.chat(conv.id, text, {"grade": grade, "city": city}, levers, run="live",
                                 user_id=uid, db=s, progress=progress, on_clause=on_clause)
     s.add(conv)
+    if "guardrail" in result["route_reason"]:            # HR sees that it happened and what kind, not the chat text
+        audit.record(s, "guard.blocked", user, "assistant", {"where": "question to the assistant",
+                     "kind": guard.kinds(text) or ["reply withheld"]})
     s.add(Message(conversation_id=conv.id, role="user", content=text, meta={"redacted": removed}))
     reply = Message(conversation_id=conv.id, role="assistant", content=result["answer"],
                     meta={"type": result["type"], "citations": result["citations"], "kb_version": result["kb_version"],
@@ -300,5 +308,5 @@ def clause(key: str, request: Request, user: User = Depends(current_user)):
     if c is None:
         raise HTTPException(404, "Clause not found")
     return {"id": c.id, "title": c.title, "body": c.body, "document": c.document_title, "policy": c.policy,
-            "effective_from": c.effective_from, "supersedes": c.supersedes,
+            "effective_from": c.effective_from, "supersedes": c.supersedes, "updated": changes.with_diff(snap.updates.get(c.id), c.body),
             "grades": snap.params.grade_range_text(c.grades), "tiers": [snap.params.tier_label(t) for t in c.tiers]}

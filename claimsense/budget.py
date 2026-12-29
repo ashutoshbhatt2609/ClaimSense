@@ -21,7 +21,7 @@ from .db import utcnow
 from .models import ConfigEntry, Document, ModelTrial, Turn
 
 log = logging.getLogger("claimsense.budget")
-RUNS = ("live", "console", "prewarm", "receipt", "bill_check")
+RUNS = ("live", "console", "prewarm", "receipt", "bill_check", "place_check")
 
 
 class Budget:

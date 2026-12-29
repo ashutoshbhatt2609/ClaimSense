@@ -5,12 +5,13 @@ HR is the only level that decides on a claim.
 """
 from __future__ import annotations
 
-from collections import Counter
+from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from sqlalchemy import func, select
 
+from . import guard
 from .db import utcnow
 from .models import ExpenseBill
 
@@ -74,15 +75,33 @@ def iso(at: datetime | None) -> str | None:
 
 
 # ------------------------------------------------------------------ what HR should look at first
-def attention(rows: list[dict], digests: dict[int, str]) -> dict[int, list[str]]:
-    """Why each open claim needs a person: over the limit, late, a possible duplicate, doubted by the
-    AI check, or waiting too long.
+def twins(rows: list[dict], digests: dict[int, str]) -> dict[int, list[dict]]:
+    """The other claims each open claim may duplicate: the same file from anyone ("file"), or the same person, day and
+    amount again ("details"). `rows` are all claims, because a duplicate of a decided claim matters too."""
+    files, same = defaultdict(list), defaultdict(list)
+    for r in rows:
+        if r["status"] == "rejected":
+            continue
+        if r["has_receipt"]:
+            files[digests[r["id"]]].append(r)
+        same[(r["employee"], r["spent_on"], r["paise"])].append(r)
+    out = {}
+    for r in rows:
+        if r["status"] != "pending":
+            continue
+        found = {t["id"]: (t, "details") for t in same[(r["employee"], r["spent_on"], r["paise"])]}
+        if r["has_receipt"]:
+            found |= {t["id"]: (t, "file") for t in files[digests[r["id"]]]}
+        found.pop(r["id"], None)
+        if found:
+            out[r["id"]] = [{**{k: t[k] for k in ("id", "employee", "spent_on", "paise", "status")}, "same": how}
+                            for t, how in found.values()]
+    return out
 
-    `rows` are all claims (a duplicate of a decided claim matters too); only open ones get reasons.
-    Possible duplicate = the same file from anyone, or the same person, day and amount again."""
-    live = [r for r in rows if r["status"] != "rejected"]
-    files = Counter(digests[r["id"]] for r in live if r["has_receipt"])
-    same = Counter((r["employee"], r["spent_on"], r["paise"]) for r in live)
+
+def attention(rows: list[dict], duplicates: dict[int, list[dict]]) -> dict[int, list[str]]:
+    """Why an open claim needs a closer look: over the limit, late, a possible duplicate, doubted by the AI check (in
+    general, as an original bill, or as a business that exists), or waiting too long. These are warnings for HR; none of them decides anything."""
     slow = (utcnow() - timedelta(days=SLOW_DAYS)).replace(tzinfo=timezone.utc)
     out = {}
     for r in rows:
@@ -93,10 +112,17 @@ def attention(rows: list[dict], digests: dict[int, str]) -> dict[int, list[str]]
             why.append("over")
         if r["late_reason"]:
             why.append("late")
-        if (r["has_receipt"] and files[digests[r["id"]]] > 1) or same[(r["employee"], r["spent_on"], r["paise"])] > 1:
+        if r["id"] in duplicates:
             why.append("duplicate")
-        if (r.get("ai_check") or {}).get("verdict") in ("look", "reject"):
+        ai = r.get("ai_check") or {}
+        if ai.get("verdict") in ("look", "reject"):
             why.append("ai")
+        if ai.get("original") == "no":
+            why.append("original")
+        if (ai.get("lookup") or {}).get("found") == "no":
+            why.append("place")
+        if guard.scan(" \n".join(str(r.get(f) or "") for f in ("vendor", "declaration", "late_reason"))):
+            why.append("injection")                      # the claim's own text tries to instruct the AI check
         if r["submitted_at"] and datetime.fromisoformat(r["submitted_at"]) < slow:
             why.append("waiting")
         if why:

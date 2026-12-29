@@ -70,8 +70,13 @@ def test_hr_is_the_only_approver(org):
 
 def test_hr_can_reject(org):
     ident = claim(org["asha"]).json()["id"]
-    assert org["hr"].post(f"/api/bills/{ident}/decision?status=rejected").json()["status"] == "rejected"
-    assert states(mine(org["asha"])[0]) == [("submitted", "done"), ("hr", "rejected")]
+    said = org["hr"].post(f"/api/bills/{ident}/decision?status=rejected", json={"note": " The receipt is for last year. "})
+    assert said.json()["status"] == "rejected"
+    seen = mine(org["asha"])[0]
+    assert states(seen) == [("submitted", "done"), ("hr", "rejected")]
+    assert seen["decision_note"] == "The receipt is for last year."                # the employee can read why
+    log = org["hr"].get("/api/admin/audit").json()[0]
+    assert (log["action"], log["actor"], log["target"]) == ("claim.rejected", ADMIN[0], f"claim:{ident}")
 
 
 def test_late_claim_needs_a_reason(org):
@@ -97,7 +102,7 @@ def test_lost_receipt_form(org):
     assert claim(asha, receipt=False, declaration="Third time").status_code == 200      # a rejected one does not count
 
 
-def test_attention_list(org):
+def test_hr_sees_every_open_claim_with_its_warnings(org):
     asha, vikram, hr = org["asha"], org["vikram"], org["hr"]
     fine = claim(asha, b"fine", amount="111").json()["id"]
     over = claim(asha, b"over", category="hotel", amount="99999").json()["id"]
@@ -109,9 +114,17 @@ def test_attention_list(org):
         s.get(ExpenseBill, slow).submitted_at -= timedelta(days=8)
     got = hr.get("/api/bills/attention").json()
     assert {b["id"]: b["reasons"] for b in got["bills"]} == {
-        over: ["over"], late: ["late"], twin: ["duplicate"], other: ["duplicate"], slow: ["waiting"]}
-    assert got["pending"] == 6 and got["bills"][0]["id"] == slow and fine not in [b["id"] for b in got["bills"]]
+        fine: [], over: ["over"], late: ["late"], twin: ["duplicate"], other: ["duplicate"], slow: ["waiting"]}
+    assert got["bills"][0]["id"] == slow
+    assert all(b["status"] == "pending" and b["can_decide"] for b in got["bills"])      # no check decides anything
+    pair = {b["id"]: b["duplicates"] for b in got["bills"]}
+    assert [(d["id"], d["employee"], d["status"], d["same"]) for d in pair[twin]] == [(other, VIKRAM, "pending", "file")]
+    assert pair[fine] == [] and {b["id"]: b["duplicates"] for b in mine(hr)} == pair
+    assert hr.post(f"/api/bills/{other}/decision?status=approved").status_code == 200
+    left = {b["id"]: b for b in hr.get("/api/bills/attention").json()["bills"]}
+    assert other not in left and left[twin]["duplicates"][0]["status"] == "approved"     # still a duplicate, and still open
     assert asha.get("/api/bills/attention").status_code == 403
+    assert not any("reasons" in b or "duplicates" in b for b in mine(asha))              # warnings are for HR only
 
 
 class Reader:

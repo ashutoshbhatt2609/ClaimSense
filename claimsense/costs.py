@@ -26,7 +26,9 @@ def llm_cost(settings, model: str, tokens_in: int, tokens_out: int, price: tuple
 
 
 def calls_cost(settings, calls: list[dict]) -> float:
-    return sum(llm_cost(settings, c["model"], c["in"], c["out"], c.get("price")) for c in calls)
+    """`usd` is a fee on top of the tokens, such as web searches."""
+    return sum(llm_cost(settings, c["model"], c["in"], c["out"], c.get("price")) + c.get("usd", 0.0) * settings.usd_inr
+               for c in calls)
 
 
 @dataclass

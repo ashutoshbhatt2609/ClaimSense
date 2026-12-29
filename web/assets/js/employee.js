@@ -1,9 +1,10 @@
 import { mountClaims } from "./claims.js";
-import { api, ava, boot, changePassword, clear, h, limitText, loader, longDate, logo, modal, signOut, svg, toast, when, $ } from "./core.js";
+import { api, ava, boot, changePassword, clear, dateTime, diffText, h, limitText, loader, longDate, logo, modal, nightButton, signOut, svg, toast, when, $ } from "./core.js";
 import { askHr, countPill, mountAnnouncements, mountCommunity, watchSummary } from "./community.js";
+import { mountNewsletter } from "./newsletter.js";
 
 const state = { user: null, conv: null, home: null, busy: false, view: null, community: null, summary: null };
-const VIEWS = [["assistant", "Assistant", "bot"], ["claims", "Claims", "doc"], ["news", "Announcements", "megaphone"], ["community", "Community", "hash"]];
+const VIEWS = [["assistant", "Assistant", "bot"], ["claims", "Claims", "doc"], ["news", "Announcements", "megaphone"], ["community", "Community", "hash"], ["newsletter", "Newsletter", "newspaper"]];
 const log = $("#log"), input = $("#q");
 
 function setupChrome() {
@@ -14,6 +15,7 @@ function setupChrome() {
   $("#toggle-convs").append(svg("menu"));
   $("#toggle-panel").prepend(svg("wallet"));
   $("#admin-link").prepend(svg("settings"));
+  $("#night").replaceWith(nightButton());
   const ws = $("#workspace");
   // the list button opens the conversation list in the assistant, and the channel list in Community
   const listWs = () => (state.view === "community" ? $("#view-community") : ws);
@@ -156,7 +158,7 @@ function addBot(r, { typeOut = false } = {}) {
   if (r.policy_excerpt) meta.append(h("span", { class: "small muted" }, "From the policy text"));
   for (const c of r.citations || []) {
     meta.append(h("button", { class: "cite", title: `${c.title}${c.document ? " · " + c.document : ""}`, onclick: () => showClause(c.id) },
-      svg("quote"), `${c.id} · ${c.title}`));
+      svg("quote"), `${c.id} · ${c.title}`, updatedBadge(state.home?.updates?.find((u) => u.id === c.id)?.kind)));
   }
   if (r.message_id && r.type === "answer") {
     const fb = h("span", { class: "fb" });
@@ -233,14 +235,18 @@ async function askStreaming(q, onStage, onClause) {
   throw new Error("The connection closed before the answer arrived. Please try again.");
 }
 
+const updatedBadge = (kind) => kind ? h("span", { class: "badge upd" }, kind === "new" ? "New" : "Updated") : null;
+
 async function showClause(id) {
   const c = await api.get(`/api/clauses/${encodeURIComponent(id)}`);
   modal({ title: `${c.id} · ${c.title}`, wide: true, body: [
     h("div", { class: "row wrap" }, h("span", { class: "badge brand" }, c.document || c.policy),
       h("span", { class: "badge" }, `Grades ${c.grades}`), h("span", { class: "badge" }, c.tiers.join(", ")),
       c.effective_from ? h("span", { class: "badge info" }, `Effective ${c.effective_from}`) : null,
-      c.supersedes?.length ? h("span", { class: "badge warn" }, `Replaces ${c.supersedes.join(", ")}`) : null),
-    h("p", { style: { lineHeight: "1.65" } }, c.body)],
+      c.supersedes?.length ? h("span", { class: "badge warn" }, `Replaces ${c.supersedes.join(", ")}`) : null,
+      updatedBadge(c.updated?.kind)),
+    c.updated ? h("p", { class: "small muted" }, `${c.updated.kind === "new" ? "Added" : "Changed"} on ${dateTime(c.updated.on)}.${c.updated.what.length ? ` What changed: ${c.updated.what.join(", ").toLowerCase()}.` : ""}`) : null,
+    c.updated?.diff.length ? diffText(c.updated.diff) : h("p", { style: { lineHeight: "1.65" } }, c.body)],
     actions: [{ label: "Close", value: true }] });
 }
 
@@ -326,20 +332,24 @@ function renderLimits(results, ent, preview) {
     h("div", { class: "row" }, h("h3", {}, preview ? `Limits in ${ent.city}` : "Your entitlements"), h("span", { class: "spacer" }),
       h("span", { class: "badge accent plain" }, `${ent.groups.reduce((n, g) => n + g.items.filter((i) => i.eligible).length, 0)} limits`)),
     h("p", { class: "small muted" }, preview ? `Grade ${ent.grade} · ${ent.tier}. Select a limit to see the policy clause.` : "Limits that apply to you, read from the published policies. Select one to see the clause."));
+  const updates = preview ? [] : state.home?.updates || [];
+  const updateRow = (u) => h("button", { class: "upd-row", onclick: () => showClause(u.id) }, updatedBadge(u.kind), h("span", {}, u.title), h("span", { class: "mono muted" }, u.id));
+  if (updates.length) box.append(h("div", { class: "upd-box" }, h("b", {}, "Policy updates"), updates.slice(0, 5).map(updateRow),
+    updates.length > 5 ? h("details", {}, h("summary", { class: "small" }, `Show all ${updates.length}`), updates.slice(5).map(updateRow)) : null));
   if (!ent.groups.length) box.append(h("div", { class: "empty" }, "No limits found for your profile yet."));
   for (const g of ent.groups) {
     box.append(h("div", { class: "ent-group" }, h("div", {}, g.label),
-      g.items.map((it) => h("div", { class: `ent-item ${it.eligible ? "" : "no"}`, role: "button", tabindex: "0", style: { cursor: "pointer" },
+      g.items.map((it) => h("div", { class: `ent-item ${it.eligible ? "" : "no"} ${it.updated ? "updated" : ""}`, role: "button", tabindex: "0", style: { cursor: "pointer" },
         title: it.text, onclick: () => showClause(it.clause), onkeydown: (e) => { if (e.key === "Enter") showClause(it.clause); } },
         h("span", { class: "amt" }, limitText(it)),
-        h("span", { class: "what" }, it.eligible ? [it.title, it.tier ? ` · ${it.tier}` : ""].join("") : "Not available at your grade"),
+        h("span", { class: "what" }, it.eligible ? [it.title, it.tier ? ` · ${it.tier}` : ""].join("") : "Not available at your grade", " ", updatedBadge(it.updated)),
         h("span", { class: "mono muted" }, it.clause)))));
   }
   clear(results).append(box);
 }
 
 // ---------------------------------------------------------------- sections: assistant, announcements, community
-const viewFromHash = () => ({ "#claims": "claims", "#news": "news", "#community": "community" })[location.hash] || "assistant";
+const viewFromHash = () => ({ "#claims": "claims", "#news": "news", "#community": "community", "#newsletter": "newsletter" })[location.hash] || "assistant";
 
 function go(id) {
   if (id === "assistant") {
@@ -360,12 +370,15 @@ async function showView(id, force = false) {
   $("#view-claims").classList.toggle("hidden", id !== "claims");
   $("#view-news").classList.toggle("hidden", id !== "news");
   $("#view-community").classList.toggle("hidden", id !== "community");
+  $("#view-newsletter").classList.toggle("hidden", id !== "newsletter");
   $("#toggle-panel").classList.toggle("hidden", id !== "assistant");
-  $("#toggle-convs").classList.toggle("hidden", id === "news" || id === "claims");
+  $("#toggle-convs").classList.toggle("hidden", ["news", "claims", "newsletter"].includes(id));
   document.querySelectorAll(".workspace").forEach((w) => w.classList.remove("show-convs", "show-panel"));
   const refresh = () => state.summary?.refresh();
   if (id === "claims") {
-    await mountClaims($("#view-claims"), state.user, true);
+    // Mounted once, so a half-filled claim survives a look at another tab; coming back only reloads the list.
+    if (state.claims) state.claims.refresh();
+    else state.claims = await mountClaims($("#view-claims"), state.user, true);
   } else if (id === "news") {
     const box = clear($("#view-news"));
     box.append(loader());
@@ -373,6 +386,10 @@ async function showView(id, force = false) {
     catch (e) { clear(box).append(h("div", { class: "alert bad", role: "alert" }, e.message)); }
   } else if (id === "community") {
     state.community ??= mountCommunity($("#view-community"), { user: state.user, admin: state.user.role === "admin", onChange: refresh });
+  } else if (id === "newsletter") {
+    const box = clear($("#view-newsletter"));
+    try { await mountNewsletter(box, undefined, true); }
+    catch (e) { clear(box).append(h("div", { class: "alert bad", role: "alert" }, e.message)); }
   } else {
     input.focus();
   }
