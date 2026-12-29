@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 
-from ..rag.text import tokens
+from ..rag.text import sentences, tokens
 from .router import HARD
 
 ASKS_LIMIT = re.compile(
@@ -26,6 +26,8 @@ NOT_LOOKUP = re.compile(
     re.I)
 
 
+_MONEY = re.compile(r"₹|\brs\b|\binr\b", re.I)
+
 # Words that say "I want a number", not what the number is about.
 _ASK_WORDS = set(tokens("what whats is my the a an for of on in to how much limit limits cap capped maximum max "
                         "allowance allowed entitled entitlement eligible amount up ceiling rate budget can i "
@@ -33,10 +35,31 @@ _ASK_WORDS = set(tokens("what whats is my the a an for of on in to how much limi
                         "company policy"))
 
 
+def without_city(question: str, params, clauses=()) -> str:
+    """The question without its city names, for finding the clause. In "hotel limit in Pune" the city decides which
+    amount applies, not which rule to read; left in, it pulls up the clause that merely lists the cities. A city that
+    some clause sets an amount of its own for stays."""
+    rx = params._city_rx
+    if not rx or not rx.search(question):
+        return question
+    own = set()
+    for c in clauses:
+        for s in sentences(c.text):
+            if _MONEY.search(s):
+                own |= {params.canonical_city(m.group(1)) for m in rx.finditer(s)}
+    return rx.sub(lambda m: m.group(0) if params.canonical_city(m.group(1)) in own else " ", question)
+
+
+def only_changes_city(question: str, params) -> bool:
+    """A follow-up such as "And in Mysuru?": the same question again, for another city."""
+    return (params.find_city(question) is not None and not HARD.search(question) and not NOT_LOOKUP.search(question)
+            and not set(tokens(without_city(question, params))) - _ASK_WORDS)
+
+
 def on_topic(question: str, clause, params) -> bool:
     """Every subject word of the question (hotel, night, learning, daily...) must appear in the clause; city and
     grade names are ignored. Stops a confident number from the wrong clause ("daily allowance" → relocation)."""
-    words = [w for w in set(tokens(question)) - _ASK_WORDS
+    words = [w for w in set(tokens(without_city(question, params))) - _ASK_WORDS
              if not params.find_city(w) and not params.find_grade(w.upper())]
     have = set(tokens(clause.title + " " + clause.text))
     return bool(words) and all(w in have for w in words)

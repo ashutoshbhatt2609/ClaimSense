@@ -36,6 +36,8 @@ ONLY_PII = ("I removed the personal details from your message and there was no q
             "Please ask again without phone, PAN, bank or card numbers.")
 
 
+SEARCH = 2          # raise this when the search changes, so answers found the old way are not reused
+
 GREETING_PREFIX = re.compile(
     r"^(?:hi+|hello+|hey+|good morning|good afternoon|good evening)\b"
     r"(?:\s+(?:there|claimsense|team|assistant)\b)?[\s,.!?:;\-–—👋]*",
@@ -104,6 +106,8 @@ class Assistant:
             followup = is_followup(question, state.get("last_q"))
         full_q = standalone(question, state) if followup else question
         retrieval_q = f"{question} {question} {state['last_q']}" if followup else question
+        if levers.retrieval and rules.ASKS_LIMIT.search(retrieval_q):
+            retrieval_q = rules.without_city(retrieval_q, params, snap.clauses)
         retrieval_q = search_wording(retrieval_q)
 
         grade = params.find_grade(full_q) or prof.get("grade")
@@ -118,7 +122,7 @@ class Assistant:
         te = time.perf_counter()
         qvec = snap.index.embedder.embed_query(full_q)
         meter.embed_seconds += time.perf_counter() - te
-        scope = f"{run}:" + SemanticCache.scope(snap.version, grade, tier) + (f":{scope_trip}" if scope_trip else "")
+        scope = f"{run}:" + SemanticCache.scope(snap.version, grade, tier) + f":s{SEARCH}" + (f":{scope_trip}" if scope_trip else "")
         if self.kb.cache_epoch:                          # HR found a wrong answer: everything cached before is stale
             scope += f":e{self.kb.cache_epoch}"
         if levers.cache:
@@ -151,6 +155,8 @@ class Assistant:
         # 5. Plain limit lookup with exactly one answer for this employee? Read it from the limits table (no model).
         if levers.rules:
             focus_q = question if followup else full_q
+            if followup and rules.only_changes_city(question, params):
+                focus_q = state["last_q"]
             ruled = rules.answer(focus_q, hits, snap.limits, grade, tier, params)
             if ruled:
                 text, cid, why = ruled

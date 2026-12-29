@@ -59,6 +59,7 @@ def tokens(text: str, keep_stop: bool = False) -> list[str]:
 # for conversation history, cache identity, grounding and the model prompt.
 _SEARCH_PHRASES = [
     (r"\b(?:most|maximum) (?:i|we) can spend\b", "spending cap"),
+    (r"\bhow much (?:can|could|may) (?:i|we) claim\b", "limit"),
     (r"\bkilomet(?:re|er)s?\b", "km"),
     (r"\broom\b(?=.{0,35}\b(?:night|nightly|overnight)\b)", "hotel room"),
     (r"\b(?:accommodation|lodging|hotel) allowance\b", "hotel cap"),
