@@ -69,8 +69,10 @@ function nextStep(b) {
   return "Next: HR decides.";
 }
 
-export async function mountClaims(target, user) {
-  const admin = user.role === "admin";
+// Everyone's claims appear only in the HR portal. The employee pages pass `personal`, so a person in HR who opens them
+// sees the same page as any employee: the form and their own claims.
+export async function mountClaims(target, user, personal = false) {
+  const admin = user.role === "admin" && !personal;
   const template = document.createElement("template");
   template.innerHTML = `<main class="stack claims"><h1>Claims</h1>
 <div id="claim-tabs" class="seg" role="group" aria-label="Claims view" hidden></div>
@@ -137,7 +139,7 @@ export async function mountClaims(target, user) {
     // HR's first tab is a short list: the full history, which can be long, loads when its tab is opened.
     const history = !admin || tab === "all" || tab === "allowances";
     const [data, first] = await Promise.all([
-      history ? api.get("/api/bills" + query + "&all_dates=" + ($("#period").value === "all")) : null,
+      history ? api.get("/api/bills" + query + "&all_dates=" + ($("#period").value === "all") + "&mine=" + !admin) : null,
       admin ? api.get("/api/bills/attention") : null]);
     if (current !== revision) return;
     // A new claim's AI check takes a few seconds: look again until it is there, but never under HR's hands.
