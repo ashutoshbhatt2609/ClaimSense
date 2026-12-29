@@ -40,16 +40,3 @@ def test_receipt_to_monthly_report(employee_api, admin_api):
     assert book["Bills"]["E2"].value == 3700.25
     assert book["Employee totals"]["D2"].value == 3700.25
     assert book["Monthly budgets"]["F2"].value == 1299.75
-
-
-def test_hr_sees_only_their_own_claims_on_the_employee_page(employee_api, admin_api):
-    fields = {"spent_on": "2025-02-12", "amount": "100", "category": "meals", "late_reason": "Invoice arrived late"}
-    ids = [api.post("/api/bills", data=fields, files={"receipt": ("r.pdf", b"%PDF-" + name, "application/pdf")}).json()["id"]
-           for api, name in ((employee_api, b"employee"), (admin_api, b"hr"))]
-    def listed(api, extra):
-        return api.get("/api/bills?month=2025-02&all_dates=true" + extra).json()
-    assert [b["id"] for b in listed(admin_api, "&mine=true")["bills"]] == ids[1:]
-    assert listed(admin_api, "&mine=true")["teams"] == []
-    assert {b["id"] for b in listed(admin_api, "")["bills"]} == set(ids)
-    for extra in ("", "&mine=true", "&mine=false"):                    # an employee cannot ask for more than their own
-        assert [b["id"] for b in listed(employee_api, extra)["bills"]] == ids[:1]

@@ -365,7 +365,7 @@ async function showView(id, force = false) {
   document.querySelectorAll(".workspace").forEach((w) => w.classList.remove("show-convs", "show-panel"));
   const refresh = () => state.summary?.refresh();
   if (id === "claims") {
-    await mountClaims($("#view-claims"), state.user, true);
+    await mountClaims($("#view-claims"), state.user);
   } else if (id === "news") {
     const box = clear($("#view-news"));
     box.append(loader());

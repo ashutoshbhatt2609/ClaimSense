@@ -158,11 +158,11 @@ def with_owner():
     return select(ExpenseBill, User).outerjoin(User, ExpenseBill.user_id == User.id)
 
 
-def monthly(month, user, s, mine=False):
+def monthly(month, user, s):
     q = with_owner()
     if month:
         q = q.where(ExpenseBill.spent_on.startswith(month + "-"))
-    if mine or user.role != "admin":
+    if user.role != "admin":
         q = q.where(ExpenseBill.user_id == user.id)
     return claim_rows(q, user, s)
 
@@ -179,12 +179,10 @@ def team_totals(month, rows, s):
 
 
 @router.get("")
-def list_bills(month: Month, all_dates: bool = False, mine: bool = False, user: User = Depends(current_user),
-               s: Session = Depends(get_db)):
-    """An employee's own claims, or everyone's for HR. `mine` gives HR only their own, for the employee pages."""
-    rows = monthly(None if all_dates else month, user, s, mine)
+def list_bills(month: Month, all_dates: bool = False, user: User = Depends(current_user), s: Session = Depends(get_db)):
+    rows = monthly(None if all_dates else month, user, s)
     monthly_rows = [r for r in rows if r["spent_on"].startswith(month)] if all_dates else rows
-    return {"bills": rows[::-1], "teams": team_totals(month, monthly_rows, s) if user.role == "admin" and not mine else []}
+    return {"bills": rows[::-1], "teams": team_totals(month, monthly_rows, s) if user.role == "admin" else []}
 
 
 @router.get("/attention")
