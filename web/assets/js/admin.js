@@ -132,7 +132,7 @@ async function refreshKb() {
 
 }
 
-const CHANGE = { new: ["ok", "New"], changed: ["upd", "Changed"], removed: ["bad", "Removed"] };
+const CHANGE = { new: ["", "New"], changed: ["", "Changed"], removed: ["bad", "Removed"] };
 // What the draft would change for employees, compared with the live version.
 function changesBox(kb, list) {
   if (!kb.active) return null;
@@ -140,7 +140,7 @@ function changesBox(kb, list) {
   const n = (kind) => list.filter((c) => c.kind === kind).length;
   return h("div", { class: "changes" },
     h("b", {}, "What changes for employees"),
-    h("p", { class: "small muted" }, [["changed", "changed"], ["new", "new"], ["removed", "removed"]].filter(([k]) => n(k)).map(([k, w]) => `${n(k)} ${w}`).join(", ") + ". Changed words are highlighted."),
+    h("p", { class: "small muted" }, [["changed", "changed"], ["new", "new"], ["removed", "removed"]].filter(([k]) => n(k)).map(([k, w]) => `${n(k)} ${w}`).join(", ") + ". The new text is on top and the old text is crossed out."),
     list.map((c) => h("details", { class: `change ${c.kind}`, open: c.kind === "changed" && n("changed") <= 5 },
       h("summary", {}, badge(...CHANGE[c.kind]), h("span", { class: "mono" }, c.id), h("span", {}, c.title)),
       c.what.length ? h("p", { class: "small muted" }, `Changed: ${c.what.join(", ").toLowerCase()}`) : null,
@@ -156,12 +156,12 @@ async function publishDialog() {
     h("dl", { class: "kv" },
       h("dt", {}, "Live version"), h("dd", {}, kb.active ? `${kb.active.version} · ${kb.active.clauses} clauses` : "None"),
       h("dt", {}, "New version"), h("dd", {}, `${kb.draft.version} · ${kb.draft.clauses} clauses from ${kb.draft.documents} documents`)),
-    kb.draft.notes.length ? h("div", { class: "alert" }, h("div", {}, h("b", {}, "Grades and cities found"), h("ul", {}, kb.draft.notes.map((n) => h("li", {}, n))))) : null,
+    kb.draft.notes.length ? h("div", { class: "alert" }, h("div", {}, h("b", {}, "Parameters found"), h("ul", {}, kb.draft.notes.map((n) => h("li", {}, n))))) : null,
     changesBox(kb, changes),
     kb.draft.warnings.length ? h("div", { class: "alert warn" }, h("div", {}, h("b", {}, "Check before publishing"), h("ul", {}, kb.draft.warnings.slice(0, 12).map((n) => h("li", {}, n))))) : null,
     field("Change note (optional)", note),
     switchEl("Tell employees with an announcement (uses the change note)", false, (v) => { announce = v; }), err];
-  const ok = await modal({ title: "Publish policy changes", wide: true, body, actions: [
+  const ok = await modal({ title: "Publish policy knowledge base", wide: true, body, actions: [
     { label: "Cancel", value: null },
     { label: "Publish to employees", kind: "primary", submit: true, onClick: async () => {
       try { return await api.post("/api/admin/kb/publish", { note: note.value }); } catch (e) { errorBox(err, e.message); return false; }
@@ -484,11 +484,11 @@ function clauseCard(c, d, onSaved) {
   const diff = c.change?.diff.length ? c.change.diff : null;
   return h("div", { class: `clause ${c.included ? "" : "off"} ${c.change ? "changed" : ""}` },
     h("div", { class: "clause-h" }, h("span", { class: "key" }, c.key), h("span", { class: "t" }, c.title),
-      c.change ? badge(c.change.kind === "new" ? "ok" : "upd", c.change.kind === "new" ? "New, not published yet" : "Changed, not published yet")
-        : c.updated ? badge("upd", `${c.updated.kind === "new" ? "Added" : "Updated"} ${when(c.updated.on)}`) : null,
+      c.change ? badge("", c.change.kind === "new" ? "New, not published yet" : "Changed, not published yet")
+        : c.updated ? badge("", `${c.updated.kind === "new" ? "Added" : "Updated"} ${when(c.updated.on)}`) : null,
       c.edited ? badge("brand", "edited by HR") : null,
       c.effective_from ? badge("info", `effective ${c.effective_from}`) : null,
-      switchEl(c.included ? "Used in answers" : "Held back", c.included, (v) => save({ included: v }, v ? "Clause included" : "Clause held back"))),
+      switchEl(c.included ? "In knowledge base" : "Held back", c.included, (v) => save({ included: v }, v ? "Clause included" : "Clause held back"))),
     h("div", { class: "clause-b" },
       c.flags.length ? h("div", { class: "alert bad", style: { gridColumn: "1 / -1" } }, h("div", {}, h("b", {}, "Held back for review. "), c.flags.join("; "), ". Include it only if the text is genuine policy.")) : null,
       h("span", { class: "k" }, "Category"), cat,

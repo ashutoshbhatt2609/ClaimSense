@@ -1,4 +1,4 @@
-import { api, clear, confirmBox, dateTime, field as labelled, fileSize, h, loader, modal, svg, toast } from "./core.js";
+import { api, clear, confirmBox, dateTime, field as labelled, h, modal, toast } from "./core.js";
 
 const categories = {
   other: "Other or unspecified", hotel: "Hotel", lodging: "Multi-night lodging",
@@ -108,8 +108,7 @@ export async function mountClaims(target, user, personal = false) {
 <div id="claim-tabs" class="seg" role="group" aria-label="Claims view" hidden></div>
 <section id="attention" class="stack" data-tab="attention" hidden></section>
 <form id="submit-bill" class="card stack" data-tab="new"><h2>Submit a claim</h2>
-<div class="field"><label for="c-receipt">Receipt</label>
-<div class="dropzone" id="drop"><div class="ico" id="drop-ico"></div><div class="drop-text"><b id="drop-title"></b><p class="small muted" id="drop-note"></p></div><input id="c-receipt" name="receipt" type="file" accept=".pdf,.png,.jpg,.jpeg" required><button type="button" class="btn sm" id="drop-clear" hidden>Remove</button></div>
+<div class="field"><label for="c-receipt">Receipt (PDF, JPEG or PNG, up to 5 MiB)</label><input id="c-receipt" name="receipt" type="file" accept=".pdf,.png,.jpg,.jpeg" required>
 <div id="read-box" hidden><button type="button" class="btn sm" id="read">Fill in from receipt</button><p class="hint"><span id="read-by"></span> Check every value before you submit.</p></div><p class="hint" id="check-note" hidden></p></div>
 <label class="row"><input type="checkbox" id="lost"> <span>I lost the receipt</span></label>
 <div id="lost-box" class="card-sub stack" hidden><p class="small" id="lost-rule"></p>
@@ -169,27 +168,7 @@ export async function mountClaims(target, user, personal = false) {
     show("attention");
   }
 
-  // Employees: one row with the heading, all dates or one month, and the month only when it is used.
   const period = $("#period");
-  if (!admin) {
-    const history = $("#list").parentElement;
-    const seg = h("div", {class:"seg", role:"group", "aria-label":"Which claims to show"}, [["all", "All dates"], ["month", "One month"]].map(([value, label]) =>
-      h("button", {type:"button", "data-value":value, onclick:() => { period.value = value; pick(); month.onchange(); }}, label)));
-    const pick = () => {
-      for (const b of seg.children) {
-        b.classList.toggle("on", b.dataset.value === period.value);
-        b.setAttribute("aria-pressed", String(b.dataset.value === period.value));
-      }
-      month.hidden = period.value !== "month";
-    };
-    month.closest(".claim-filters").hidden = period.closest(".claim-filters").hidden = true;
-    month.setAttribute("aria-label", "Month");
-    const head = h("div", {class:"claim-head"});
-    history.querySelector("h2").before(head);
-    head.append(history.querySelector("h2"), seg, month);
-    pick();
-  }
-  $("#list").append(loader());
 
   let revision = 0, checking = 0, polls = 0, arrived = 0;
   async function refresh() {
@@ -224,7 +203,7 @@ export async function mountClaims(target, user, personal = false) {
     renderBills(data.bills);
     const card = arrived && $(`#list [data-id="${arrived}"]`);          // the claim just submitted: bring it into view once
     arrived = 0;
-    if (card) { card.classList.add("fresh"); card.scrollIntoView({block:"nearest", behavior: still ? "auto" : "smooth"}); }
+    if (card) card.scrollIntoView({block:"nearest", behavior: still ? "auto" : "smooth"});
     $("#section").onchange = $("#sort").onchange = () => renderBills(data.bills);
   }
 
@@ -243,10 +222,10 @@ export async function mountClaims(target, user, personal = false) {
       const bills = data.bills.filter(b => top(b) === reason);
       if (!bills.length) continue;
       const note = reason === "waiting" ? ` (more than ${data.slow_days} days)` : "";
-      box.append(h("h2", {class:"claim-group"}, `${REASONS[reason][0]}${note}`, h("span", {class:"pill-count"}, bills.length)), ...bills.map(billCard));
+      box.append(h("h2", {}, `${REASONS[reason][0]}${note}: ${bills.length}`), ...bills.map(billCard));
     }
     const clean = data.bills.filter(b => !b.reasons.length);
-    if (clean.length) box.append(h("h2", {class:"claim-group"}, "No warnings", h("span", {class:"pill-count"}, clean.length)), ...clean.map(billCard));
+    if (clean.length) box.append(h("h2", {}, `No warnings: ${clean.length}`), ...clean.map(billCard));
   }
 
   function renderBills(rows) {
@@ -255,9 +234,7 @@ export async function mountClaims(target, user, personal = false) {
     if (admin && $("#sort").value === "priority") bills.sort(compareReviewOrder);
     else if (admin && $("#sort").value === "oldest") bills.sort(oldestSubmission);
     else if (admin && $("#sort").value === "amount") bills.sort((a, b) => b.paise - a.paise);
-    if (!bills.length) $("#list").append(h("div", {class:"card empty"}, h("span", {class:"ico"}, svg("receipt")),
-      h("b", {}, rows.length || admin || period.value === "month" ? "No claims match this selection" : "No claims yet"),
-      rows.length || admin || period.value === "month" ? "Try another month or section." : "Submit your first claim above. It appears here with its status."));
+    if (!bills.length) $("#list").append(h("p", {}, "No claims match this selection."));
     $("#list").append(...bills.map(billCard));
   }
 
@@ -277,13 +254,12 @@ export async function mountClaims(target, user, personal = false) {
       aiCheck(b, money),
       b.late_reason ? h("p", {class:"small"}, h("b", {}, "Late because: "), b.late_reason) : null,
       b.declaration ? h("p", {class:"small"}, h("b", {}, "No receipt. Employee's statement: "), b.declaration)
-        : null);
+        : b.has_receipt ? h("a", {class:"small", href:`/api/bills/${b.id}/receipt`}, "Download receipt") : null);
     if (admin && open && own) card.append(h("p", {class:"alert"}, "This is your own claim, so another person in HR has to approve or reject it."));
     const row = h("div", {class:"row wrap"});
     if (b.can_decide) row.append(
       h("button", {type:"button", class:"btn primary", onclick:e => approve(e.currentTarget, b)}, "Approve"),
       h("button", {type:"button", class:"btn danger", onclick:e => reject(e.currentTarget, b)}, "Reject"), h("span", {class:"spacer"}));
-    if (b.has_receipt) row.append(h("a", {class:"btn sm", href:`/api/bills/${b.id}/receipt`}, svg("down"), "Receipt"));
     if (admin && open && !own) {
       const priority = h("select", {class:"input", onchange: async e => {
         const select = e.currentTarget;
@@ -318,8 +294,6 @@ export async function mountClaims(target, user, personal = false) {
       try {
         await api.post(`/api/bills/${b.id}/decision?status=${status}`, {note});
         toast(`${status === "approved" ? "Approved" : "Rejected"}: ${money(b.paise)} for ${b.employee}`, "ok");
-        const card = tab === "attention" && !still && button.closest(".claim");          // decided: it leaves the list
-        if (card) await card.animate([{opacity: 1}, {opacity: 0, transform: "translateX(24px)"}], {duration: 200, easing: "ease-in", fill: "forwards"}).finished;
       } catch (err) { toast(err.message, "bad"); }          // someone else may have decided: the list reloads either way
     }, "");
   }
@@ -335,32 +309,6 @@ export async function mountClaims(target, user, personal = false) {
   const field = form.elements;
   let rules = null, checks = 0, timer = 0;
 
-  // The receipt: a drop area laid over the real file input, so choosing, dropping, the keyboard and `required` stay the browser's.
-  const drop = $("#drop");
-  let shown;
-  function showReceipt() {
-    let file = field.receipt.files[0] || null;
-    if (file === shown) return;
-    const kind = file && (file.type || {pdf:"application/pdf", png:"image/png", jpg:"image/jpeg", jpeg:"image/jpeg"}[file.name.split(".").pop().toLowerCase()] || "other");
-    const wrong = !file ? "" : !["application/pdf", "image/png", "image/jpeg"].includes(kind) ? "Use a PDF, JPEG or PNG file." : file.size > 5 * 1024 ** 2 ? "This file is larger than 5 MiB." : "";
-    if (wrong) { field.receipt.value = ""; file = null; }
-    shown = file;
-    drop.classList.toggle("has-file", Boolean(file));
-    $("#drop-title").textContent = file ? file.name : "Drop the receipt here, or choose a file";
-    $("#drop-note").textContent = wrong || (file ? fileSize(file.size) : "PDF, JPEG or PNG, up to 5 MiB");
-    $("#drop-note").classList.toggle("wrong", Boolean(wrong));
-    $("#drop-clear").hidden = !file;
-    const ico = clear($("#drop-ico"));
-    ico.append(svg(kind === "application/pdf" ? "doc" : "receipt"));
-    if (file && kind !== "application/pdf") {
-      const reader = new FileReader();                 // a data: address, because the page may not show blob: images
-      reader.onload = () => { if (shown === file) clear(ico).append(h("img", {src: reader.result, alt: ""})); };
-      reader.readAsDataURL(file);
-    }
-  }
-  for (const type of ["dragenter", "dragover"]) drop.addEventListener(type, () => drop.classList.add("drag"));
-  for (const type of ["dragleave", "drop"]) drop.addEventListener(type, () => drop.classList.remove("drag"));
-  $("#drop-clear").onclick = () => { field.receipt.value = ""; update(); };
   async function loadRules() {
     rules = await api.get("/api/bills/rules");
     $("#lost-rule").textContent = `Without a receipt you can claim up to ${rupees(rules.declaration_max)}. You can do this ${rules.declarations_left} more ${rules.declarations_left === 1 ? "time" : "times"} this quarter.`;
@@ -379,8 +327,6 @@ export async function mountClaims(target, user, personal = false) {
     $("#lost-box").hidden = !lost;
     $("#lost-true").required = field.declaration.required = lost;
     field.receipt.disabled = lost;
-    drop.classList.toggle("off", lost);
-    showReceipt();
     field.receipt.required = !lost;
     field.amount.max = lost && rules ? rules.declaration_max : 10000000;
     $("#read-box").hidden = lost || !rules?.receipt_reading || !field.receipt.files.length;

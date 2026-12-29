@@ -101,7 +101,8 @@ def home(request: Request, user: User = Depends(current_user)):
     tier = snap.params.tier_of(user.city) if user.city else None
     return {
         "kb_version": snap.version, "clauses": len(snap.clauses),
-        "updates": [{"id": c.id, "title": c.title, "kind": updates[c.id]["kind"], "on": updates[c.id]["on"]}
+        "updates": [{"id": c.id, "title": c.title, "kind": updates[c.id]["kind"], "on": updates[c.id]["on"],
+                     **changes.brief(changes.with_diff(updates[c.id], c.body)["diff"])}
                     for c in snap.clauses if c.id in updates and c.matches(user.grade, tier)],
         "suggestions": [SUGGESTIONS[c] for c in order][:6],
         "profile": {"grade": user.grade, "city": user.city, "tier": snap.params.tier_label(tier) if tier else None,

@@ -28,6 +28,15 @@ def test_word_diff_rebuilds_both_texts():
     assert [p["is"] for p in rewritten] == ["removed", "added"]                        # not word by word
 
 
+
+def test_brief_shows_the_first_change_with_a_few_words_around_it():
+    old, new = "The cap for hotels is INR 3500 per night in all cities.", "The cap for hotels is INR 4200 per night in all cities."
+    assert changes.brief(changes.word_diff(old, new)) == {"now": "for hotels is INR 4200 per night in all",
+                                                          "old": "for hotels is INR 3500 per night in all"}
+    assert changes.brief([]) == {"now": "", "old": ""}
+    assert changes.brief(changes.word_diff("Keep the bill.", "Keep the bill. Send it by Friday now, please."))["old"] == ""
+
+
 P = {"grades": ["B1", "B2"], "tiers": ["tier1"]}
 
 

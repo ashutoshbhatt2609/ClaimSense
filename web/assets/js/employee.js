@@ -7,27 +7,27 @@ const state = { user: null, conv: null, home: null, busy: false, view: null, com
 const VIEWS = [["assistant", "Assistant", "bot"], ["claims", "Claims", "doc"], ["news", "Announcements", "megaphone"], ["community", "Community", "hash"], ["newsletter", "Newsletter", "newspaper"]];
 const log = $("#log"), input = $("#q");
 
+const closePanels = () => document.querySelectorAll(".shell, .workspace").forEach((w) => w.classList.remove("show-convs", "show-panel"));
+
 function setupChrome() {
   $("#brand").append(logo());
   $("#today").append(svg("sun"), longDate());
   $("#new-chat").append(svg("plus"), "New conversation");
   $("#send").append(svg("send"));
-  $("#toggle-convs").append(svg("menu"));
+  $("#toggle-convs").append(svg("history"));
   $("#toggle-panel").prepend(svg("wallet"));
   $("#admin-link").prepend(svg("settings"));
   $("#night").replaceWith(nightButton());
-  const ws = $("#workspace");
-  // the list button opens the conversation list in the assistant, and the channel list in Community
-  const listWs = () => (state.view === "community" ? $("#view-community") : ws);
-  $("#toggle-convs").onclick = (e) => { e.stopPropagation(); const w = listWs(); w.classList.remove("show-panel"); w.classList.toggle("show-convs"); };
-  $("#toggle-panel").onclick = (e) => { e.stopPropagation(); ws.classList.remove("show-convs"); ws.classList.toggle("show-panel"); };
+  // The chats stay on the left of every section but Community; where there is no room for them, this button opens them.
+  const ws = $("#workspace"), shell = $("#shell");
+  $("#toggle-convs").onclick = (e) => { e.stopPropagation(); const open = shell.classList.contains("show-convs"); closePanels(); shell.classList.toggle("show-convs", !open); };
+  $("#toggle-panel").onclick = (e) => { e.stopPropagation(); const open = ws.classList.contains("show-panel"); closePanels(); ws.classList.toggle("show-panel", !open); };
   const views = $("#views");
   for (const [id, label, icon] of VIEWS) {
     views.append(h("button", { type: "button", "data-view": id, "aria-label": label, title: label, onclick: () => go(id) },
       svg(icon), h("span", { class: "lbl" }, label), h("span", { class: "n" })));
   }
   // slide-out panels on small screens close on Esc or a tap outside them
-  const closePanels = () => document.querySelectorAll(".workspace").forEach((w) => w.classList.remove("show-convs", "show-panel"));
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closePanels(); pop.classList.add("hidden"); } });
   document.addEventListener("click", (e) => { if (!e.target.closest(".convs, .panel, .overlay")) closePanels(); });
   if (state.user.role === "admin") $("#admin-link").classList.remove("hidden");
@@ -85,15 +85,21 @@ async function loadConversations() {
   list.append(h("h3", { style: { padding: "6px 10px" } }, "Recent"));
   for (const c of convs) {
     list.append(h("div", { class: `conv ${c.id === state.conv ? "active" : ""}`, role: "button", tabindex: "0", title: c.title,
-      onclick: () => openConversation(c.id), onkeydown: (e) => { if (e.key === "Enter") openConversation(c.id); } },
+      onclick: () => openChat(c.id), onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) openChat(c.id); } },
       h("span", { class: "t" }, c.title), h("span", { class: "small muted" }, when(c.updated_at)),
       h("button", { class: "x", "aria-label": "Delete conversation", onclick: (e) => { e.stopPropagation(); deleteConversation(c.id); } }, svg("trash"))));
   }
 }
 
+// The list is on every page, so a chat picked there first brings back the assistant.
+function openChat(id) {
+  closePanels();
+  if (state.view !== "assistant") go("assistant");
+  return id ? openConversation(id) : newConversation();
+}
+
 async function openConversation(id) {
   state.conv = id;
-  $("#workspace").classList.remove("show-convs");
   const conv = await api.get(`/api/conversations/${id}`);
   clear(log);
   let question = "";
@@ -114,7 +120,6 @@ async function deleteConversation(id) {
 
 function newConversation() {
   state.conv = null;
-  $("#workspace").classList.remove("show-convs");
   renderWelcome();
   loadConversations();
   input.focus();
@@ -158,7 +163,7 @@ function addBot(r, { typeOut = false } = {}) {
   if (r.policy_excerpt) meta.append(h("span", { class: "small muted" }, "From the policy text"));
   for (const c of r.citations || []) {
     meta.append(h("button", { class: "cite", title: `${c.title}${c.document ? " · " + c.document : ""}`, onclick: () => showClause(c.id) },
-      svg("quote"), `${c.id} · ${c.title}`, updatedBadge(state.home?.updates?.find((u) => u.id === c.id)?.kind)));
+      svg("quote"), `${c.id} · ${c.title}`));
   }
   if (r.message_id && r.type === "answer") {
     const fb = h("span", { class: "fb" });
@@ -235,16 +240,13 @@ async function askStreaming(q, onStage, onClause) {
   throw new Error("The connection closed before the answer arrived. Please try again.");
 }
 
-const updatedBadge = (kind) => kind ? h("span", { class: "badge upd" }, kind === "new" ? "New" : "Updated") : null;
-
 async function showClause(id) {
   const c = await api.get(`/api/clauses/${encodeURIComponent(id)}`);
   modal({ title: `${c.id} · ${c.title}`, wide: true, body: [
     h("div", { class: "row wrap" }, h("span", { class: "badge brand" }, c.document || c.policy),
       h("span", { class: "badge" }, `Grades ${c.grades}`), h("span", { class: "badge" }, c.tiers.join(", ")),
       c.effective_from ? h("span", { class: "badge info" }, `Effective ${c.effective_from}`) : null,
-      c.supersedes?.length ? h("span", { class: "badge warn" }, `Replaces ${c.supersedes.join(", ")}`) : null,
-      updatedBadge(c.updated?.kind)),
+      c.supersedes?.length ? h("span", { class: "badge warn" }, `Replaces ${c.supersedes.join(", ")}`) : null),
     c.updated ? h("p", { class: "small muted" }, `${c.updated.kind === "new" ? "Added" : "Changed"} on ${dateTime(c.updated.on)}.${c.updated.what.length ? ` What changed: ${c.updated.what.join(", ").toLowerCase()}.` : ""}`) : null,
     c.updated?.diff.length ? diffText(c.updated.diff) : h("p", { style: { lineHeight: "1.65" } }, c.body)],
     actions: [{ label: "Close", value: true }] });
@@ -333,7 +335,11 @@ function renderLimits(results, ent, preview) {
       h("span", { class: "badge accent plain" }, `${ent.groups.reduce((n, g) => n + g.items.filter((i) => i.eligible).length, 0)} limits`)),
     h("p", { class: "small muted" }, preview ? `Grade ${ent.grade} · ${ent.tier}. Select a limit to see the policy clause.` : "Limits that apply to you, read from the published policies. Select one to see the clause."));
   const updates = preview ? [] : state.home?.updates || [];
-  const updateRow = (u) => h("button", { class: "upd-row", onclick: () => showClause(u.id) }, updatedBadge(u.kind), h("span", {}, u.title), h("span", { class: "mono muted" }, u.id));
+  // The new wording on top, the old one crossed out under it. A clause with no old wording says why it is here.
+  const updateRow = (u) => h("button", { class: "upd-row", onclick: () => showClause(u.id) },
+    h("span", { class: "upd-h" }, h("b", {}, u.title), h("span", { class: "mono muted" }, u.id)),
+    u.now ? h("span", {}, u.now) : null, u.old ? h("del", {}, u.old) : null,
+    u.now || u.old ? null : h("span", { class: "muted" }, u.kind === "new" ? "Added to the policy" : "Its grades, cities or dates changed"));
   if (updates.length) box.append(h("div", { class: "upd-box" }, h("b", {}, "Policy updates"), updates.slice(0, 5).map(updateRow),
     updates.length > 5 ? h("details", {}, h("summary", { class: "small" }, `Show all ${updates.length}`), updates.slice(5).map(updateRow)) : null));
   if (!ent.groups.length) box.append(h("div", { class: "empty" }, "No limits found for your profile yet."));
@@ -342,7 +348,7 @@ function renderLimits(results, ent, preview) {
       g.items.map((it) => h("div", { class: `ent-item ${it.eligible ? "" : "no"} ${it.updated ? "updated" : ""}`, role: "button", tabindex: "0", style: { cursor: "pointer" },
         title: it.text, onclick: () => showClause(it.clause), onkeydown: (e) => { if (e.key === "Enter") showClause(it.clause); } },
         h("span", { class: "amt" }, limitText(it)),
-        h("span", { class: "what" }, it.eligible ? [it.title, it.tier ? ` · ${it.tier}` : ""].join("") : "Not available at your grade", " ", updatedBadge(it.updated)),
+        h("span", { class: "what" }, it.eligible ? [it.title, it.tier ? ` · ${it.tier}` : ""].join("") : "Not available at your grade"),
         h("span", { class: "mono muted" }, it.clause)))));
   }
   clear(results).append(box);
@@ -372,8 +378,9 @@ async function showView(id, force = false) {
   $("#view-community").classList.toggle("hidden", id !== "community");
   $("#view-newsletter").classList.toggle("hidden", id !== "newsletter");
   $("#toggle-panel").classList.toggle("hidden", id !== "assistant");
-  $("#toggle-convs").classList.toggle("hidden", ["news", "claims", "newsletter"].includes(id));
-  document.querySelectorAll(".workspace").forEach((w) => w.classList.remove("show-convs", "show-panel"));
+  $("#shell").classList.toggle("no-chats", id === "community");      // Community has a list of its own
+  $("#toggle-convs").classList.toggle("hidden", id === "community");
+  closePanels();
   const refresh = () => state.summary?.refresh();
   if (id === "claims") {
     // Mounted once, so a half-filled claim survives a look at another tab; coming back only reloads the list.
@@ -385,7 +392,7 @@ async function showView(id, force = false) {
     try { await mountAnnouncements(box, { onChange: refresh }); }
     catch (e) { clear(box).append(h("div", { class: "alert bad", role: "alert" }, e.message)); }
   } else if (id === "community") {
-    state.community ??= mountCommunity($("#view-community"), { user: state.user, admin: state.user.role === "admin", onChange: refresh });
+    state.community ??= mountCommunity($("#view-community"), { user: state.user, admin: state.user.role === "admin", phoneToggle: true, onChange: refresh });
   } else if (id === "newsletter") {
     const box = clear($("#view-newsletter"));
     try { await mountNewsletter(box, undefined, true); }
@@ -412,7 +419,7 @@ function setCounts(s) {
   renderWelcome();
   loadConversations();
   renderPanel();
-  $("#new-chat").onclick = newConversation;
+  $("#new-chat").onclick = () => openChat();
   $("#composer").addEventListener("submit", (e) => { e.preventDefault(); send(); });
   input.addEventListener("input", autosize);
   input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } });

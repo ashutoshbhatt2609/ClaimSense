@@ -16,7 +16,7 @@
 <body>
 <div class="app">
   <header class="topbar">
-    <button class="btn ghost icon only-narrow" id="toggle-convs" aria-label="Conversations"></button>
+    <button class="btn ghost icon" id="toggle-convs" aria-label="Your chats" title="Your chats"></button>
     <a id="brand" href="/welcome" aria-label="ClaimSense home"></a>
     <div class="date" id="today"></div>
     <nav class="seg views" id="views" aria-label="Sections"></nav>
@@ -26,11 +26,13 @@
     <span id="night"></span>
     <div class="menu" id="menu"></div>
   </header>
-  <div class="workspace" id="workspace">
-    <aside class="convs" aria-label="Conversations">
+  <div class="shell" id="shell">
+    <aside class="convs" aria-label="Your chats">
       <div class="top"><button class="btn primary" id="new-chat" style="width:100%"></button></div>
       <div class="list" id="conv-list"></div>
     </aside>
+  <main class="shell-main">
+  <div class="workspace" id="workspace">
     <section class="chat" aria-label="Chat">
       <div class="chat-h"><h2>Policy assistant</h2></div>
       <div class="log" id="log" aria-live="polite"></div>
@@ -49,6 +51,8 @@
   <div class="view news hidden" id="view-news" aria-label="Announcements"></div>
   <div class="hidden" id="view-community" aria-label="Community"></div>
   <div class="view news hidden" id="view-newsletter" aria-label="Newsletter"></div>
+  </main>
+  </div>
 </div>
 </body>
 </html>

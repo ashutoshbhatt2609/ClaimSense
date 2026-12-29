@@ -8,6 +8,7 @@
 <title>ClaimSense · Employee expenses</title>
 <link rel="icon" href="/assets/favicon.svg">
 <link rel="preload" href="/assets/fonts/outfit-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/wordmark.woff" as="font" type="font/woff" crossorigin>
 <link rel="stylesheet" href="/assets/css/landing.css">
 <link rel="stylesheet" href="/assets/css/reel.css">
 <script src="/assets/js/landing-pre.js"></script>
@@ -31,8 +32,8 @@
   </header>
 
   <div class="wrap desk-grid">
-    <h1 id="title"><span class="line"><span>From receipt</span></span> <span class="line"><span>to review.</span></span></h1>
     <div class="pitch">
+      <h1 id="title"><span class="line"><span>From receipt</span></span> <span class="line"><span>to review.</span></span></h1>
       <p class="lead">Check the policy before you spend. Follow your claim after you file.</p>
       <div class="actions">
         <a class="btn" href="/login">Open your workspace</a>
@@ -86,7 +87,7 @@
         </div>
       </fieldset>
       <div class="bill">
-        <p class="bill-head"><label for="amount">Bill for one night</label><output id="bill-now" for="amount" aria-hidden="true">₹3,200</output></p>
+        <label for="amount">Bill for one night</label>
         <div class="ruler">
           <input id="amount" type="range" min="500" max="10000" step="100" value="3200" aria-describedby="verdict">
           <i class="cap-mark" id="cap-mark" aria-hidden="true"><span id="cap-label">cap ₹3,500</span></i>
@@ -206,12 +207,12 @@
 <section class="fine" aria-labelledby="fine-title">
   <div class="wrap fine-grid">
     <h2 id="fine-title">The fine print</h2>
-    <ul>
+    <ol>
       <li>Answers come only from the policies HR has published, and each one names its clause. Questions outside the policy are declined.</li>
       <li>Phone, PAN, Aadhaar, card and bank numbers are removed from a question before it is processed.</li>
       <li>Employees see only their own chats and claims. Only HR can change policies, people and decisions.</li>
       <li>Sign-ins, uploads, edits, publishes and rollbacks are written to an audit log for HR.</li>
-    </ul>
+    </ol>
   </div>
 </section>
 
@@ -221,8 +222,9 @@
 <footer class="sign">
   <div class="wrap">
     <h2>Open your workspace</h2>
+    <p>Sign in with your work email. New here? Use the activation link HR sent you.</p>
     <div class="sign-line" id="sign-line">
-      <p>Sign in with your work email. New here? Use the activation link HR sent you.</p>
+      <i aria-hidden="true"></i>
       <a class="btn" href="/login">Sign in</a>
     </div>
     <div class="foot-row">

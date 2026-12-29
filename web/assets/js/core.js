@@ -85,8 +85,14 @@ export function ava(name, size = "") {
   const [bg, fg] = AVA[n % AVA.length];
   return h("span", { class: `ava ${size}`, style: { background: bg, color: fg }, "aria-hidden": "true" }, initials(name));
 }
-// A clause's new wording, with what was added and what was taken out (see claimsense/kb/changes.py).
-export const diffText = (parts) => h("p", { class: "diff" }, parts.map((p) => p.is === "same" ? p.text : h(p.is === "added" ? "ins" : "del", {}, p.text)));
+// A changed clause: the new wording first, with the new words a little bolder, and the old one crossed out under it.
+export function diffText(parts) {
+  const size = (kind) => parts.reduce((n, p) => n + (p.is === kind ? p.text.length : 0), 0);
+  const mark = size("same") > size("added");                 // when most of it is new, bold everywhere would say nothing
+  return h("div", { class: "diff" },
+    h("p", {}, parts.filter((p) => p.is !== "removed").map((p) => p.is === "added" && mark ? h("ins", {}, p.text) : p.text)),
+    h("p", {}, h("del", {}, parts.filter((p) => p.is !== "added").map((p) => p.text))));
+}
 export const longDate = (d = new Date()) => d.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" });
 export function fileSize(bytes) {
   if (bytes < 1024) return `${bytes} B`;

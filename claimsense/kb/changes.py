@@ -50,6 +50,22 @@ def with_diff(change: dict | None, body: str) -> dict | None:
     return {k: v for k, v in change.items() if k != "was"} | {"diff": word_diff(was, body) if was is not None else []}
 
 
+def brief(diff: list[dict]) -> dict:
+    """The first change alone, with a few words around it: {"now", "old"} for a list that has no room for the clause."""
+    i = next((i for i, p in enumerate(diff) if p["is"] != "same"), None)
+    if i is None:
+        return {"now": "", "old": ""}
+    j = next((j for j in range(i, len(diff)) if diff[j]["is"] == "same"), len(diff))
+    before = " ".join(diff[i - 1]["text"].split()[-4:]) if i else ""
+    after = " ".join(diff[j]["text"].split()[:4]) if j < len(diff) else ""
+
+    def side(kind: str) -> str:
+        words = " ".join("".join(p["text"] for p in diff[i:j] if p["is"] == kind).split())
+        return " ".join(x for x in (before, words, after) if x) if words else ""
+
+    return {"now": side("added"), "old": side("removed")}
+
+
 def _plain(text: str) -> str:
     return " ".join(re.sub(r"[^\w]+", " ", text.lower()).split())
 
