@@ -1,6 +1,6 @@
 // Leave requests. An employee asks from the Leave section; a person in HR approves or rejects.
 // No model is involved, and everything people typed is rendered as text, never as HTML.
-import { api, clear, confirmBox, dateTime, field, h, loader, modal, svg, toast } from "./core.js";
+import { api, clear, dateTime, field, h, loader, modal, svg, toast } from "./core.js";
 
 const day = (iso) => new Date(`${iso}T00:00:00`);                       // a calendar day, the same in every time zone
 const fmt = (iso, o) => day(iso).toLocaleDateString("en-IN", o);
@@ -63,8 +63,11 @@ export async function mountLeave(root) {
 
 function mine(r, fresh, reload) {
   const cancel = r.can_cancel ? h("button", { type: "button", class: "btn sm", onclick: async (e) => {
-    if (!await confirmBox("Cancel this leave request?", `${r.kind_label}, ${dates(r)}.`, "Cancel request", true)) return;
-    e.currentTarget.disabled = true;
+    const button = e.currentTarget;                                      // the event forgets its button once we wait
+    const yes = await modal({ title: "Cancel this leave request?", body: h("p", { class: "muted" }, `${r.kind_label}, ${dates(r)}.`),
+      actions: [{ label: "Keep it", value: false }, { label: "Cancel request", kind: "danger solid", value: true }] });
+    if (!yes) return;
+    button.disabled = true;
     try { await api.post(`/api/leave/${r.id}/cancel`); toast("Leave request cancelled", "ok"); await reload(); }
     catch (err) { toast(err.message, "bad"); await reload().catch(() => {}); }
   } }, "Cancel request") : null;
