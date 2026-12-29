@@ -22,7 +22,7 @@ from .dialogue import clarify_text, is_followup, missing_details, standalone
 from .llm import CircuitBreaker, MockLLM
 from .router import route
 from .quota import QuotaExceeded
-from .state import Flights, SemanticCache, Sessions, _norm
+from .state import Flights, SemanticCache, Sessions, clause_scope, fingerprint, for_everyone
 
 log = logging.getLogger("claimsense.assistant")
 
@@ -160,26 +160,34 @@ class Assistant:
                     return self._finish(ctx, full_q, "answer", text, [cid], "rules", why, grounded=True, hits=hits,
                                         root=question if not followup else None, used={"grade": grade, "tier": tier})
 
-        # 6. Route, generate, check grounding; escalate once, then fall back.
+        # 6. Has anyone been answered from these very clauses? If they say the same to everybody, the answer is shared by
+        # all grades and cities; otherwise by the same grade and tier. Either way it outlives a publish that leaves them alone.
+        everyone = levers.cache and not followup and for_everyone(hits, params)
+        shared = None
+        if levers.cache:
+            shared = f"{run}:{clause_scope(hits, 'all' if everyone else f'{grade}:{tier}')}:e{self.kb.cache_epoch}"
+            told = self._recall(ctx, shared, full_q, hits, root=question if not followup else None)
+            if told:
+                return told
+
+        # 7. Route, generate, check grounding; escalate once, then fall back.
         focus = question if followup else full_q     # what the employee is asking about right now
         model, reason = route(focus, hits, self.s, levers)
         if self.s.gemini_saver:
             model, reason = self.s.model_lite, "Gemini saver: one Lite attempt"
         system, user = prompts.build(full_q, hits, {**prof, "grade": grade, "city": city}, tier, state,
-                                     levers.trimming, params)
-        gen = dict(question=focus, hits=hits, grade=grade, tier=tier, params=params)
+                                     levers.trimming, params, everyone=everyone)
+        gen = dict(question=focus, hits=hits, grade=None if everyone else grade, tier=None if everyone else tier, params=params)
         if on_clause:
             on_clause(self._best_clause(gen, snap))
         step("writing")
         trial = conv_id if run == "live" and not prewarm else None     # candidate models see live conversations only
-        with self.flights.join(f"{scope}|{_norm(full_q)}" if levers.cache else None) as answered:
+        with self.flights.join(f"{shared}|{fingerprint(full_q)}" if levers.cache else None) as answered:
             if answered:                                 # a colleague asked exactly this a moment ago
-                hit, sim = self._cache_lookup(scope, qvec, full_q)
-                if hit:
-                    p = hit["p"]
-                    return self._finish(ctx, full_q, "answer", p["answer"], p["citations"], "cache",
-                                        f"cache hit ({sim:.2f}), asked at the same moment", cache_hit=True, grounded=True,
-                                        hits=hits, root=question if not followup else None)
+                told = self._recall(ctx, shared, full_q, hits, root=question if not followup else None,
+                                    why="asked at the same moment")
+                if told:
+                    return told
             res, model, reason = self._generate(system, user, model, reason, gen, trial)
             meter.calls += res.calls
             step("checking")
@@ -205,7 +213,7 @@ class Assistant:
                 self.rollout.shadow(system, user, model, gen, res.citations)
             # A quoted clause is a stand-in while the model is unavailable: do not keep serving it after recovery.
             if levers.cache and model != "extractive":
-                self._cache_store(scope, qvec, full_q, {"answer": res.answer, "citations": res.citations}, db)
+                self._cache_store(scope, qvec, full_q, {"answer": res.answer, "citations": res.citations}, db, shared)
             return self._finish(ctx, full_q, "answer", res.answer, res.citations, model, reason, grounded=True,
                                 hits=hits, root=question if not followup else None, used={"grade": grade, "tier": tier})
 
@@ -218,15 +226,27 @@ class Assistant:
             log.warning("Semantic cache unavailable (%s); treating as a miss", type(e).__name__)
             return None, 0.0
 
+    def _recall(self, ctx, shared, question, hits, root, why="same clauses") -> dict | None:
+        """Finish the turn with an answer already written from these clauses, checked against them once more."""
+        try:
+            p = self.cache.recall(shared, question)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Semantic cache unavailable (%s); treating as a miss", type(e).__name__)
+            return None
+        if not p or not grounding.check(p["answer"], p["citations"], hits, ctx["snap"].params)[0]:
+            return None
+        return self._finish(ctx, question, "answer", p["answer"], p["citations"], "cache", f"cache hit, {why}",
+                            cache_hit=True, grounded=True, hits=hits, root=root)
+
     def _best_clause(self, gen, snap) -> dict:
         """The published clause that fits the question best, picked by the same free matcher that quotes clauses when
         no model is available. It is shown as policy text, not as the answer."""
         c = snap.by_id[self.extractive.generate("", "", "extractive", **gen).citations[0]]
         return {"id": c.id, "title": c.title, "document": c.document_title, "text": c.body}
 
-    def _cache_store(self, scope, qvec, question, payload, db=None):
+    def _cache_store(self, scope, qvec, question, payload, db=None, shared=None):
         try:
-            self.cache.store(scope, qvec, question, payload, db)
+            self.cache.store(scope, qvec, question, payload, db, shared)
         except Exception as e:  # noqa: BLE001
             log.warning("Semantic cache unavailable (%s); answer not cached", type(e).__name__)
 

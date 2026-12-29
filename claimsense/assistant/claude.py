@@ -85,16 +85,20 @@ class ClaudeLLM:
     def __init__(self, api_key: str = "", max_concurrency: int = 32, timeout: float = 20.0, per_minute: int = 0,
                  sdk=None):
         import anthropic
+        import httpx2
 
+        # The SDK drops a connection after 5 idle seconds, and opening the next one makes someone wait about 0.15 s more.
+        pool = httpx2.Limits(max_connections=max_concurrency, max_keepalive_connections=max_concurrency, keepalive_expiry=60)
         self.sdk = sdk or anthropic.Anthropic(api_key=api_key or None, max_retries=1,
-                                              timeout=anthropic.Timeout(timeout, connect=5.0))
+                                              timeout=anthropic.Timeout(timeout, connect=5.0),
+                                              http_client=anthropic.DefaultHttpxClient(limits=pool))
         self.slots = threading.BoundedSemaphore(max_concurrency)
         self.quota = Quota(per_minute)
 
     # ------------------------------------------------------------------ one request
     def _call(self, system: str, content, model: str, max_tokens: int, effort: str = "low", schema: dict | None = None,
               timeout: float | None = None, deadline: float | None = None, tools: list | None = None):
-        """(text, tokens in, tokens out). `timeout` is how long to wait for a reply. With `deadline` the reply is streamed,
+        """(text, tokens in, tokens out, how many of those in were written to or read from the prompt cache). `timeout` is how long to wait for a reply. With `deadline` the reply is streamed,
         for long ones: it may take that many seconds in all. With `tools` the whole reply is returned in place of its text."""
         import anthropic
 
@@ -135,7 +139,8 @@ class ClaudeLLM:
         text = "".join(b.text for b in reply.content if b.type == "text")
         if not text.strip():
             raise ClaudeFailed("empty reply", tokens)
-        return (reply if tools else text), *tokens
+        return (reply if tools else text), *tokens, {"written": used.cache_creation_input_tokens or 0,
+                                                     "read": used.cache_read_input_tokens or 0}
 
     @staticmethod
     def _stream(messages, request: dict, deadline: float):
@@ -163,7 +168,7 @@ class ClaudeLLM:
     def generate(self, system: str, user: str, model: str, **_) -> LLMResult:
         """A chat answer."""
         limit = 600 if model.startswith("claude-haiku") else 6000
-        text, pt, ot = self._call(system + PRINTED_FIGURES, user, model, limit, schema=ANSWER)
+        text, pt, ot, _ = self._call(system + PRINTED_FIGURES, user, model, limit, schema=ANSWER)
         try:
             obj = json.loads(text)
             answer, cites = str(obj["answer"]), [str(c) for c in obj["citations"]]
@@ -175,17 +180,20 @@ class ClaudeLLM:
 
     def complete(self, system: str, user: str, model: str, max_tokens: int = 1024) -> tuple[str, int, int]:
         """Raw JSON completion, used to tag uploaded Word, Excel and text policies."""
-        text, pt, ot = self._call(system, user, model, max_tokens, timeout=60)
+        text, pt, ot, _ = self._call(system, user, model, max_tokens, timeout=60)
         return self._json(text), pt, ot
 
     def read_file(self, system: str, user: str, model: str, data: bytes, mime: str, max_tokens: int = 300,
-                  schema: dict | None = None, timeout: float | None = None) -> tuple[str, int, int]:
-        """Raw JSON completion about one image or PDF (receipts and bill checks)."""
+                  schema: dict | None = None, timeout: float | None = None, shared: str = "",
+                  keep: bool = False) -> tuple:
+        """Raw JSON completion about one image or PDF (receipts and bill checks). `shared` is text that other requests
+        start with too, so it goes first; `keep` asks Claude to hold it for five minutes, which makes the next one cheaper."""
         if not model.startswith("claude-haiku"):
             max_tokens = max(max_tokens, 8000)          # room to think
-        content = [self._file(data, mime), {"type": "text", "text": user}]
-        text, pt, ot = self._call(system, content, model, max_tokens, "low", schema, timeout)
-        return self._json(text), pt, ot
+        first = [{"type": "text", "text": shared} | ({"cache_control": {"type": "ephemeral"}} if keep else {})] if shared else []
+        content = [*first, self._file(data, mime), {"type": "text", "text": user}]
+        text, pt, ot, cached = self._call(system, content, model, max_tokens, "low", schema, timeout)
+        return self._json(text), pt, ot, cached
 
     def look_up(self, system: str, user: str, model: str, searches: int = 2, timeout: float = 60) -> tuple[str, int, int]:
         """Answer with the help of a web search. Returns JSON: the reply's own object under "reply", the pages the search
@@ -193,7 +201,7 @@ class ClaudeLLM:
         come with citations. A reply cannot pause for long with so few searches, so a paused one counts as failed."""
         tool = {"type": "web_search_20250305", "name": "web_search", "max_uses": searches,
                 "user_location": {"type": "approximate", "country": "IN"}}
-        reply, pt, ot = self._call(system, user, model, 1000 if model.startswith("claude-haiku") else 8000,
+        reply, pt, ot, _ = self._call(system, user, model, 1000 if model.startswith("claude-haiku") else 8000,
                                    "medium", timeout=timeout, tools=[tool])
         pages = {}
         for block in reply.content:
@@ -210,4 +218,4 @@ class ClaudeLLM:
                     deadline: float) -> tuple[str, int, int]:
         """A whole policy PDF, answered with every clause in it. Takes minutes, so the reply is streamed."""
         content = [self._file(data, "application/pdf"), {"type": "text", "text": user}]
-        return self._call(system, content, model, 64000, "medium", schema, timeout=120, deadline=deadline)
+        return self._call(system, content, model, 64000, "medium", schema, timeout=120, deadline=deadline)[:3]

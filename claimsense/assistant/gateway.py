@@ -45,7 +45,8 @@ class OpenAICompatLLM:
         self.key = api_key
         self.http = http or httpx.Client(timeout=httpx.Timeout(timeout, connect=5.0),
                                          limits=httpx.Limits(max_connections=max_concurrency,
-                                                             max_keepalive_connections=max_concurrency))
+                                                             max_keepalive_connections=max_concurrency,
+                                                             keepalive_expiry=60))
         self.slots = threading.BoundedSemaphore(max_concurrency)
         self.quota = Quota()                      # no pacing of its own, but a 429 still pauses the model
 
@@ -211,13 +212,14 @@ class LLMGateway:
         provider's own model name and price. If none does, the error's `calls` lists what was paid for anyway."""
         tier, paid = self._tier(model), []
         try:
-            p, (text, tokens_in, tokens_out) = self._first_success(
+            p, (text, tokens_in, tokens_out, *cached) = self._first_success(
                 tier, lambda client, m: getattr(client, method)(system, user, m, *args, **kw), method, paid)
         except LLMUnavailable as e:
             e.calls = paid
             raise
         return Reply(text, p.models[tier], p.name, [*paid, {
-            "model": p.models[tier], "in": tokens_in, "out": tokens_out, "price": p.prices[tier], "provider": p.name}])
+            "model": p.models[tier], "in": tokens_in, "out": tokens_out, "price": p.prices[tier], "provider": p.name,
+            **(cached[0] if cached else {})}])
 
     @property
     def quota(self) -> Quota | None:

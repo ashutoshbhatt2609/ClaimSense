@@ -89,7 +89,7 @@ def test_answers_saved_before_this_rule_match_only_the_exact_question(svc):
     with svc.db.session() as s:
         row = s.scalars(select(SavedAnswer)).one()
         old = json.loads(row.entry)
-        del old["f"]
+        del old["f"], old["s"]
         row.entry = json.dumps(old)
     again = restarted(svc)
     try:

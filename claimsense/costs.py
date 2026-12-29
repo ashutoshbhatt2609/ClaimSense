@@ -25,10 +25,16 @@ def llm_cost(settings, model: str, tokens_in: int, tokens_out: int, price: tuple
     return (tokens_in * pin + tokens_out * pout) / 1e6 * settings.usd_inr
 
 
+# Claude's prompt cache, next to the normal input price: a write costs 1.25x and a read 0.05x (Opus and Sonnet 5.5 and 5.6).
+CACHE_WRITE, CACHE_READ = 1.25, 0.05
+
+
 def calls_cost(settings, calls: list[dict]) -> float:
-    """`usd` is a fee on top of the tokens, such as web searches."""
-    return sum(llm_cost(settings, c["model"], c["in"], c["out"], c.get("price")) + c.get("usd", 0.0) * settings.usd_inr
-               for c in calls)
+    """`usd` is a fee on top of the tokens, such as web searches. `written` and `read` are the part of the tokens in that
+    went into, or came from, the provider's prompt cache."""
+    return sum(llm_cost(settings, c["model"], c["in"] + (CACHE_WRITE - 1) * c.get("written", 0)
+                        - (1 - CACHE_READ) * c.get("read", 0), c["out"], c.get("price"))
+               + c.get("usd", 0.0) * settings.usd_inr for c in calls)
 
 
 @dataclass

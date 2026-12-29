@@ -95,6 +95,21 @@ def fingerprint(question: str) -> str:
     return hashlib.sha1(" ".join(w for w in words if w and w not in _FILLER).encode()).hexdigest()[:16]
 
 
+def for_everyone(hits, params) -> bool:
+    """True if these clauses say the same to every employee, whatever their grade or city."""
+    return all(not (h.clause.depends_grade or h.clause.depends_tier or h.clause.supersedes or h.superseded_by)
+               and set(h.clause.grades) >= set(params.grades) and set(h.clause.tiers) >= set(params.tiers)
+               and not params.find_city(h.clause.text) for h in hits)
+
+
+def clause_scope(hits, who: str) -> str:
+    """Names the exact clauses an answer is written from, by their content. The same clauses give the same scope after
+    HR publishes, and any change to one of them gives another. `who`: grade and city tier, or "all"."""
+    seen = [[h.clause.id, h.clause.title, h.clause.policy, h.clause.body, h.clause.grades, h.clause.tiers, h.superseded_by]
+            for h in hits]
+    return f"shared:{who}:{hashlib.sha256(json.dumps(seen).encode()).hexdigest()[:32]}"
+
+
 class Flights:
     """One model call for identical questions asked at the same moment; the others wait and read the cached answer."""
 
@@ -202,9 +217,19 @@ class SemanticCache:
             return {"p": m["payloads"][i]}, best_sim
         return None, best_sim
 
-    def store(self, scope: str, qvec: np.ndarray, question: str, payload: dict, db=None) -> None:
-        """Pass the request's session as `db` to save the answer together with the rest of the turn."""
-        entry = json.dumps({"v": [round(float(x), 5) for x in qvec], "f": fingerprint(question), "p": payload})
+    def recall(self, shared: str, question: str) -> dict | None:
+        """The answer someone already got to this question from the same clauses (see clause_scope), or None."""
+        raw = self.kv.get(f"{shared}:{fingerprint(question)}")
+        return json.loads(raw) if raw else None
+
+    def store(self, scope: str, qvec: np.ndarray, question: str, payload: dict, db=None, shared: str | None = None) -> None:
+        """Pass the request's session as `db` to save the answer together with the rest of the turn. `shared`: also keep
+        it for everyone whose question leads to the same clauses."""
+        entry = {"v": [round(float(x), 5) for x in qvec], "f": fingerprint(question), "p": payload}
+        if shared:
+            entry["s"] = f"{shared}:{entry['f']}"
+            self._share(entry)
+        entry = json.dumps(entry)
         key = self._exact_key(scope, question)
         self._put(scope, key, entry, payload)
         if self.db is None or not scope.startswith("live:"):
@@ -218,6 +243,9 @@ class SemanticCache:
         with self.db.session() as s:
             s.add(row)
 
+    def _share(self, entry: dict) -> None:
+        self.kv.set(entry["s"], json.dumps(entry["p"]), ex=self.KEEP_DAYS * 86400)
+
     def _put(self, scope: str, key: str, entry: str, payload: dict) -> None:
         self.kv.set(key, json.dumps(payload), ex=self.KEEP_DAYS * 86400)
         self.kv.rpush(scope, entry)
@@ -225,7 +253,8 @@ class SemanticCache:
         self.kv.incr(f"{scope}:ver")          # after the push: readers that see the new version find the entry
 
     def restore(self, version: str) -> int:
-        """At start: put back this policy version's answers from the last week. Returns how many."""
+        """At start: put back this policy version's answers from the last week. Returns how many. Answers from other
+        versions come back only under the clauses they were written from."""
         if self.db is None:
             return 0
         from sqlalchemy import select
@@ -235,13 +264,19 @@ class SemanticCache:
 
         with self.db.session() as s:
             rows = s.execute(select(SavedAnswer.scope, SavedAnswer.digest, SavedAnswer.entry).where(
-                SavedAnswer.scope.startswith(f"live:cache:{version}:", autoescape=True),
+                SavedAnswer.scope.startswith("live:cache:"),
                 SavedAnswer.embedder == self.embedder,
                 SavedAnswer.created_at >= utcnow() - timedelta(days=self.KEEP_DAYS))
                 .order_by(SavedAnswer.id.desc()).limit(self.MAX_RESTORED)).all()
+        restored = 0
         for scope, digest, entry in reversed(rows):
-            self._put(scope, f"{scope}:q:{digest}", entry, json.loads(entry)["p"])
-        return len(rows)
+            saved = json.loads(entry)
+            if saved.get("s"):
+                self._share(saved)
+            if scope.startswith(f"live:cache:{version}:"):
+                self._put(scope, f"{scope}:q:{digest}", entry, saved["p"])
+                restored += 1
+        return restored
 
 
 class Sessions:

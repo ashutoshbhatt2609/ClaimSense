@@ -264,11 +264,11 @@ class Slow:
         return self.mock.generate(system, user, model, **gen)
 
 
-def ask_together(svc, profiles):
+def ask_together(svc, profiles, question=None):
     out, threads = [], []
     for i, p in enumerate(profiles):
         t = threading.Thread(target=lambda i=i, p=p: out.append(
-            svc.assistant.chat(f"t{i}", ASK[0], p, Levers(rules=False))))
+            svc.assistant.chat(f"t{i}", question or ASK[0], p, Levers(rules=False))))
         threads.append(t)
         t.start()
     for t in threads:
@@ -283,10 +283,13 @@ def test_identical_questions_at_the_same_moment_cost_one_call(svc):
     assert sum(r["cache_hit"] for r in out) == 5 and sum(r["tokens"]["calls"] for r in out) == 1
 
 
-def test_different_grades_never_share_a_call(svc):
+def test_different_grades_share_a_call_only_if_the_clause_is_the_same_for_all(svc):
+    grades = [{"grade": g, "city": "Bengaluru"} for g in ("L1", "L3", "L5")]
     svc.assistant.llm = slow = Slow()
-    ask_together(svc, [{"grade": g, "city": "Bengaluru"} for g in ("L1", "L3", "L5")])
+    ask_together(svc, grades, "What is my hotel limit per night?")
     assert slow.calls == 3
+    ask_together(svc, grades, "When will my claim be paid?")
+    assert slow.calls == 4
 
 
 def test_if_the_first_call_fails_everyone_still_gets_an_answer(svc):

@@ -187,7 +187,8 @@ class GeminiLLM:
 
         self.key = api_key
         self.http = httpx.Client(timeout=httpx.Timeout(timeout, connect=5.0),
-                                 limits=httpx.Limits(max_connections=max_concurrency, max_keepalive_connections=max_concurrency))
+                                 limits=httpx.Limits(max_connections=max_concurrency, max_keepalive_connections=max_concurrency,
+                                                     keepalive_expiry=60))
         self.slots = threading.BoundedSemaphore(max_concurrency)
         self.quota = Quota(per_minute)
 
@@ -240,8 +241,9 @@ class GeminiLLM:
 
 
     def read_file(self, system: str, user: str, model: str, data: bytes, mime: str, max_tokens: int = 300,
-                  **_) -> tuple[str, int, int]:
-        """Raw JSON completion about one image or PDF (receipt reading, bill checks)."""
+                  shared: str = "", **_) -> tuple[str, int, int]:
+        """Raw JSON completion about one image or PDF (receipt reading, bill checks). `shared`: text to put first."""
+        user = f"{shared}\n\n{user}" if shared else user
         file = {"mimeType": mime, "data": base64.b64encode(data).decode()}
         reply = self._call(system, user, model, max_tokens=max_tokens, file=file)
         try:
@@ -291,8 +293,8 @@ def ask(llm, method: str, provider: str, system: str, user: str, model: str, *ar
     """Call `complete`, `read_file` or `read_policy` on a single client or on the gateway (then with failover)."""
     if hasattr(llm, "ask"):
         return llm.ask(method, system, user, model, *args, **kw)
-    text, tokens_in, tokens_out = getattr(llm, method)(system, user, model, *args, **kw)
-    return Reply(text, model, provider, [{"model": model, "in": tokens_in, "out": tokens_out}])
+    text, tokens_in, tokens_out, *cached = getattr(llm, method)(system, user, model, *args, **kw)
+    return Reply(text, model, provider, [{"model": model, "in": tokens_in, "out": tokens_out, **(cached[0] if cached else {})}])
 
 
 def can(llm, method: str) -> list[str]:

@@ -48,6 +48,7 @@ HR signs in (password or Google)
   6. Rerank, keep top 3  amendments replace the clauses they supersede
   7. Off-policy?         weak match -> polite refusal, no model call
   8. Missing details?    answer depends on an unknown grade or city -> one clarifying question, no model call
+     Same clauses?       already answered from exactly these clauses -> reuse it (cost ~0)
   9. Router              cheap model by default; the stronger model only for comparisons, sums, amendments
  10. LLM answer          clauses passed as data with strict rules; must cite a clause
  11. Grounding check     cited clause must be one we retrieved, and every number must appear in it;
@@ -109,11 +110,13 @@ The design rule: **call a paid API only where it clearly beats local code, and m
 ### How API spend is kept low
 
 1. **Semantic cache.** Repeated questions, which are most HR questions, never reach the model.
+   An answer written from clauses that say the same to everybody is shared by all grades and cities, and every answer is kept when HR publishes a change to other clauses (`clause_scope` in `assistant/state.py`).
 2. **No-model paths.** Refusals, clarifying questions and the entitlements panel are answered without an LLM call. So are plain limit lookups ("what is my hotel limit?"): when the best clause holds exactly one limit for the employee's grade and tier, the answer is read from the limits table and quotes the policy sentence (`assistant/rules.py`, lever `rules`).
 3. **Routing.** The cheap model handles simple lookups; the stronger model is used only when needed.
 4. **Tight retrieval.** Only the top three clauses, and only their relevant sentences, go into the prompt.
 5. **Token trimming.** A compact prompt and a rolling summary instead of the full chat history.
 6. **Ingestion once.** Tagging a document costs one call at upload time; that cost is shared across every answer it serves.
+7. **Cheaper bill checks.** When bills come within five minutes of each other, Claude keeps the policy text between them and charges 5% of the normal price for it. A business that was looked up on the web is remembered for seven days.
 
 In the evaluation (`python -m eval.run_eval`), these levers cut the variable cost per conversation by about 93% while accuracy went from 90.6% to 100% on the 53-turn golden set. Those numbers come from the offline mock model; rerun with `LLM_PROVIDER=gemini` for real figures.
 

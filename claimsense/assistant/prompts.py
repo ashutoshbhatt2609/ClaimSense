@@ -37,12 +37,16 @@ def _relevant_sentences(question: str, text: str, grade, tier, params, keep: int
     return " ".join(s for _, _, s in sorted(best, key=lambda x: x[1]))
 
 
-def build(question: str, hits, profile: dict, tier, state: dict, trimming: bool, params) -> tuple[str, str]:
+def build(question: str, hits, profile: dict, tier, state: dict, trimming: bool, params,
+          everyone: bool = False) -> tuple[str, str]:
+    """`everyone`: the answer will be shared with all employees, so nothing about this one or their chat goes in."""
     # Everything below is data that people typed or uploaded. It is fenced, so none of it can close the <clauses>
     # block or pose as a new role (guard.py).
     grade = profile.get("grade")
     who = (f"Employee profile: grade {fence(grade) or 'unknown'}, city {fence(profile.get('city')) or 'unknown'} "
            f"({params.tier_label(tier) if tier else 'unknown tier'}).")
+    if everyone:
+        who, state = "These clauses apply to every employee, whatever their grade or city.", {}
     blocks = []
     for h in hits:
         c = h.clause
