@@ -135,8 +135,8 @@
 /* HR's Newsletter fills the page like the other HR pages. */
 .page .nl { max-width: none; padding-top: 0; }
 
-/* ---------- Tags and notices carry no colour: a tag is a small grey point and its word, a notice is a quiet grey box.
-   What needs attention is darker and heavier. Red stays only for an action that failed and for buttons that reject or delete. ---------- */
+/* ---------- A tag is a small grey point and its word, with no box round it; one that needs attention is heavier.
+   Notices are a quiet grey box. Every other colour on the site stays as it was. ---------- */
 .badge, .badge:is(.ok, .warn, .bad, .info, .brand, .accent, .dark) { height: auto; padding: 0; background: none; color: var(--ink-2); line-height: 1.5; }
 .badge::before { width: 5px; height: 5px; background: var(--muted); opacity: 1; }
 .badge.bad { color: var(--ink); font-weight: 600; }
@@ -145,24 +145,7 @@
 .alert, .alert:is(.ok, .warn), .alert.bad:not([role="alert"]) { border: 1px solid var(--line-2); background: var(--surface-2); color: var(--ink-2); }
 .alert b { color: var(--ink); }
 .bill-checks .disclaimer { background: var(--surface-2); }
-.dropzone .ico, html[data-theme="night"] .dropzone .ico { background: var(--surface-3); color: var(--ink); }
-.dropzone.drag { border-color: var(--ink); background: var(--surface-2); }
-.pubbar { background: var(--surface); color: var(--ink); }
-.nl-day.now { background: var(--surface-3); color: var(--ink); }
-.pill-count { background: var(--ink); color: var(--surface); }
-.seg .pill-count { background: none; color: inherit; }
-.fb button.on, html[data-theme="night"] .fb button.on { background: var(--ink); color: var(--surface); }
-.ann.unread, .ann.important { border-left-color: var(--ink); }
-.acked, .cite.ask-hr:disabled, .answered-status span, html[data-theme="night"] .answered-status span { color: var(--ink-2); }
-.cm-quote { border-left-color: var(--line); background: var(--surface-2); }
-.cm-quote .lbl { color: var(--muted); }
-.cite svg { background: var(--surface-3); color: var(--ink); }
-.nl-next .day { color: inherit; }
-.kpi.hl .v { color: inherit; }
-.toast.ok::before { color: inherit; }
-.switch input:checked + .track::after { background: var(--surface); }
-html[data-theme="night"] .switch input:checked + .track { background: var(--ink); }
-html[data-theme="night"] .switch input:checked + .track::after { background: var(--surface); }
+
 .ann-f .row { flex-wrap: wrap; }
 
 /* ---------- HR looks at a receipt: a solid box in the centre, the page blurred behind it ---------- */
