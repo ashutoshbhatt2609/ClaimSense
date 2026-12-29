@@ -437,6 +437,7 @@ class ExpenseBill(Base):
     decision_note: Mapped[str | None] = mapped_column(Text)                   # HR's reason, shown to the employee
     nights: Mapped[int | None] = mapped_column(Integer)
     vendor: Mapped[str | None] = mapped_column(String(120))
+    purpose: Mapped[str | None] = mapped_column(Text)                         # what it was for, in the employee's words
     late_reason: Mapped[str | None] = mapped_column(Text)                     # set = sent after the deadline
     declaration: Mapped[str | None] = mapped_column(Text)                     # set = lost receipt, no file
     ai_check: Mapped[dict | None] = mapped_column(JSON)                       # assistant/bill_check.py; only HR sees it

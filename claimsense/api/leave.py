@@ -89,7 +89,15 @@ def all_leave(admin: User = Depends(require_admin), s: Session = Depends(get_db)
     """Every request, for HR: the ones waiting first, oldest first, then the decided ones, newest first."""
     rows = s.scalars(select(LeaveRequest).order_by(LeaveRequest.id.desc()).limit(500)).all()
     waiting = sorted((r for r in rows if r.status == "pending"), key=lambda r: r.id)
-    return {"pending": [row(r, admin) for r in waiting],
+    approved = s.scalars(select(LeaveRequest).where(LeaveRequest.status == "approved")).all() if waiting else []
+
+    def facts(r: LeaveRequest) -> dict:
+        """What helps HR decide: days this person already has this year, and who else in the team is away then."""
+        return {"taken": sum(a.days for a in approved if a.user_id == r.user_id and a.start_on[:4] == r.start_on[:4]),
+                "away": sorted({a.name for a in approved if a.team == r.team and a.user_id != r.user_id
+                                and a.start_on <= r.end_on and a.end_on >= r.start_on})}
+
+    return {"pending": [{**row(r, admin), **facts(r)} for r in waiting],
             "decided": [row(r, admin) for r in rows if r.status != "pending"]}
 
 
@@ -111,7 +119,8 @@ def decide(leave_id: int, status: Literal["approved", "rejected"], request: Requ
         raise HTTPException(409, "Select a waiting request sent by another person")
     r = s.get(LeaveRequest, leave_id)
     audit.record(s, f"leave.{status}", admin, f"leave:{leave_id}",
-                 {"employee": r.employee, "kind": r.kind, "from": r.start_on, "to": r.end_on, "days": r.days}, client_ip(request))
+                 {"employee": r.employee, "kind": r.kind, "from": r.start_on, "to": r.end_on, "days": r.days,
+                  "reason": note or None}, client_ip(request))
     s.commit()
     return {"status": status}
 
@@ -125,6 +134,6 @@ def cancel(leave_id: int, request: Request, user: User = Depends(current_user), 
     if not row(r, user)["can_cancel"]:
         raise HTTPException(409, "This request can no longer be cancelled. Please message HR.")
     r.status = "cancelled"
-    audit.record(s, "leave.cancelled", user, f"leave:{leave_id}", {"from": r.start_on, "to": r.end_on}, client_ip(request))
+    audit.record(s, "leave.cancelled", user, f"leave:{leave_id}", {"kind": r.kind, "from": r.start_on, "to": r.end_on}, client_ip(request))
     s.commit()
     return {"status": "cancelled"}

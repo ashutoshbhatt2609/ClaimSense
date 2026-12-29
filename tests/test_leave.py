@@ -103,3 +103,23 @@ def test_bad_requests_are_refused(org):
     saturday = start + timedelta(days=5)
     assert ask(asha, saturday, saturday + timedelta(days=1)).status_code == 422
     assert asha.get(f"/api/leave/preview?start_on={saturday}&end_on={saturday}").json()["days"] == 0
+
+
+def test_hr_sees_who_else_is_away_and_days_taken(org):
+    asha, vikram, hr = org["asha"], org["vikram"], org["hr"]
+    people = {u["email"]: u for u in hr.get("/api/admin/users").json()}
+    team = people[ASHA]["department"]
+    assert hr.patch(f"/api/admin/users/{people[VIKRAM]['id']}", json={"department": "Moved"}).status_code == 200
+    assert hr.patch(f"/api/admin/users/{people[VIKRAM]['id']}", json={"department": team}).status_code == 200
+    log = hr.get("/api/admin/audit").json()[0]
+    assert log["detail"]["was"] == {"department": "Moved"} and log["about"] == people[VIKRAM]["name"]
+    start, end = week()
+    first = ask(vikram, start, end).json()
+    assert hr.post(f"/api/leave/{first['id']}/decision?status=approved", json={"note": "Fine"}).status_code == 200
+    assert hr.get("/api/admin/audit").json()[0]["detail"]["reason"] == "Fine"
+    ask(asha, start, start)
+    seen = hr.get("/api/leave/all").json()["pending"][0]
+    assert seen["away"] == [people[VIKRAM]["name"]] and seen["taken"] == 0
+    ask(vikram, end + timedelta(days=7), end + timedelta(days=7))
+    late = next(r for r in hr.get("/api/leave/all").json()["pending"] if r["employee"] == VIKRAM)
+    assert late["away"] == [] and (late["taken"] == first["days"] or start.year != (end + timedelta(days=7)).year)

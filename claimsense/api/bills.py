@@ -19,7 +19,7 @@ from .. import audit, claims
 from ..assistant import bill_check, receipts
 from ..db import utcnow
 from ..models import ExpenseBill, TeamAllowance, User
-from .deps import current_user, get_db, require_admin, services
+from .deps import client_ip, current_user, get_db, require_admin, services
 from .employee import entitlements
 
 log = logging.getLogger("claimsense.bills")
@@ -86,7 +86,7 @@ def submit(request: Request, spent_on: Annotated[date, Form()], amount: Annotate
            category: Annotated[Category, Form()], receipt: Annotated[UploadFile | None, File()] = None,
            city: Annotated[str, Form(max_length=80)] = "", nights: Annotated[int | None, Form(ge=1, le=60)] = None,
            vendor: Annotated[str, Form(max_length=120)] = "", late_reason: Annotated[str, Form(max_length=500)] = "",
-           declaration: Annotated[str, Form(max_length=500)] = "",
+           declaration: Annotated[str, Form(max_length=500)] = "", purpose: Annotated[str, Form(max_length=300)] = "",
            user: User = Depends(current_user), s: Session = Depends(get_db)):
     if spent_on > date.today():
         raise HTTPException(422, "Expense date is in the future")
@@ -113,6 +113,7 @@ def submit(request: Request, spent_on: Annotated[date, Form()], amount: Annotate
                        spent_on=spent_on.isoformat(), paise=int(amount * 100), category=category,
                        check=check_limit(snap, user, category, city.strip(), amount, nights)["text"], version=snap.version,
                        nights=nights if category in claims.STAY else None, vendor=vendor.strip() or None,
+                       purpose=" ".join(purpose.split()) or None,
                        late_reason=late_reason if late else None, declaration=declaration,
                        receipt=data, mime=mime, digest=digest)
     s.add(bill)
@@ -121,6 +122,9 @@ def submit(request: Request, spent_on: Annotated[date, Form()], amount: Annotate
         bill.ai_check = {"state": "waiting"}
     try:
         s.flush()
+        audit.record(s, "claim.submitted", user, f"claim:{bill.id}",
+                     {"amount_inr": bill.paise / 100, "spent_on": bill.spent_on, "type": category, "vendor": bill.vendor,
+                      "receipt": bool(mime), "late": bool(late)}, client_ip(request))
         if checked:
             svc.jobs.enqueue(s, bill_check.KIND, {"bill_id": bill.id, "city": city.strip()})
         s.commit()
@@ -137,7 +141,7 @@ def submit(request: Request, spent_on: Annotated[date, Form()], amount: Annotate
 
 
 FIELDS = ("id", "employee", "team", "spent_on", "category", "paise", "check", "version", "status", "reviewer",
-          "priority", "nights", "vendor", "late_reason", "declaration", "decision_note")
+          "priority", "nights", "vendor", "purpose", "late_reason", "declaration", "decision_note")
 
 
 def claim_rows(q, user, s, digests=None) -> list[dict]:
@@ -213,10 +217,13 @@ class Budget(BaseModel):
 
 
 @router.put("/budget")
-def budget(month: Month, body: Budget, admin: User = Depends(require_admin), s: Session = Depends(get_db)):
+def budget(month: Month, body: Budget, request: Request, admin: User = Depends(require_admin), s: Session = Depends(get_db)):
     name = body.team.strip()
     if not name:
         raise HTTPException(422, "Enter a team")
+    old = s.get(TeamAllowance, (month, name))
+    audit.record(s, "claim.allowance", admin, f"team:{name}"[:255], {"team": name, "month": month, "amount_inr": float(body.amount),
+                 "was_inr": old.paise / 100 if old else None}, client_ip(request))
     s.merge(TeamAllowance(month=month, team=name, paise=int(body.amount * 100)))
     try:
         s.commit()
@@ -227,12 +234,13 @@ def budget(month: Month, body: Budget, admin: User = Depends(require_admin), s: 
 
 
 @router.put("/{bill_id}/priority")
-def set_priority(bill_id: int, priority: Literal["normal", "high", "low"],
+def set_priority(bill_id: int, priority: Literal["normal", "high", "low"], request: Request,
                  admin: User = Depends(require_admin), s: Session = Depends(get_db)):
     result = s.execute(update(ExpenseBill).where(ExpenseBill.id == bill_id, ExpenseBill.status == "pending",
                        ExpenseBill.user_id != admin.id).values(priority=priority))
     if result.rowcount != 1:
         raise HTTPException(409, "Select a pending bill submitted by another person")
+    audit.record(s, "claim.priority", admin, f"claim:{bill_id}", {"priority": priority}, client_ip(request))
     s.commit()
     return {"priority": priority}
 
@@ -242,10 +250,11 @@ class Decision(BaseModel):
 
 
 @router.post("/{bill_id}/decision")
-def decide(bill_id: int, status: Literal["approved", "rejected"], body: Decision | None = None,
+def decide(bill_id: int, status: Literal["approved", "rejected"], request: Request, body: Decision | None = None,
            admin: User = Depends(require_admin), s: Session = Depends(get_db)):
     """The only place a claim's status changes, and it takes a person in HR."""
     note = body.note.strip() if body else ""
+    warnings = next((r["reasons"] for r in everyone(admin, s) if r["id"] == bill_id), [])      # what HR was shown
     result = s.execute(update(ExpenseBill).where(ExpenseBill.id == bill_id, ExpenseBill.status == "pending",
                        ExpenseBill.user_id != admin.id).values(status=status, reviewer=admin.email, decided_at=utcnow(),
                                                              decision_note=note or None))
@@ -253,7 +262,8 @@ def decide(bill_id: int, status: Literal["approved", "rejected"], body: Decision
         raise HTTPException(409, "Select a pending bill submitted by another person")
     b = s.get(ExpenseBill, bill_id)
     audit.record(s, f"claim.{status}", admin, f"claim:{bill_id}",
-                 {"employee": b.employee, "amount_inr": b.paise / 100, "spent_on": b.spent_on})
+                 {"employee": b.employee, "amount_inr": b.paise / 100, "spent_on": b.spent_on,
+                  "warnings": warnings, "reason": note or None}, client_ip(request))
     s.commit()
     return {"status": status}
 
@@ -275,10 +285,10 @@ def export(month: Month, admin: User = Depends(require_admin), s: Session = Depe
     sheet = book.active
     sheet.title = "Bills"
     sheet.append(["Employee", "Team", "Expense date", "Category", "INR", "Policy check", "Policy version", "Decision", "Reviewed by", "Bill ID",
-                  "Nights", "Vendor", "Reason for late claim", "Lost receipt statement", "HR's reason"])
+                  "Nights", "Vendor", "Reason for late claim", "Lost receipt statement", "HR's reason", "What it was for"])
     for r in rows:
         sheet.append([r["employee"], r["team"], r["spent_on"], r["category"], r["paise"]/100, r["check"], r["version"], r["status"], r["reviewer"], r["id"],
-                      r["nights"], r["vendor"], r["late_reason"], r["declaration"], r["decision_note"]])
+                      r["nights"], r["vendor"], r["late_reason"], r["declaration"], r["decision_note"], r["purpose"]])
     people = book.create_sheet("Employee totals")
     people.append(["Employee", "Team at submission", "Submitted INR", "Approved INR", "Pending INR", "Rejected INR"])
     by_employee = {}

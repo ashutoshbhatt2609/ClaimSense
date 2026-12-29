@@ -1,4 +1,4 @@
-import { mountClaims } from "./claims.js";
+import { mountClaims, REASONS } from "./claims.js";
 import {
   diffText, keepTab, onTop,
   api, boot, changePassword, clear, confirmBox, dateTime, download, errorBox, field, h, initials, inr, limitText, logo,
@@ -1084,6 +1084,10 @@ const ACTIONS = {
   "announcement.create": ["Announcement posted", "info"], "announcement.update": ["Announcement edited", ""],
   "announcement.archive": ["Announcement archived", ""], "channel.create": ["Channel created", "info"],
   "channel.update": ["Channel updated", ""], "channel.message_removed": ["Message removed by HR", "warn"],
+  "claim.submitted": ["Claim submitted", "info"], "claim.priority": ["Claim priority changed", ""], "claim.allowance": ["Team allowance changed", "brand"],
+  "access.started": ["Access request started", ""], "access.requested": ["Access requested", "info"], "access.updated": ["Access request changed", ""],
+  "access.approved": ["Access approved", "ok"], "access.rejected": ["Access rejected", "bad"],
+  "user.data_export": ["Downloaded their own data", ""], "user.history_deleted": ["Deleted their chat history", "warn"],
   "claim.approved": ["Claim approved", "ok"], "claim.rejected": ["Claim rejected", "bad"],
   "leave.request": ["Leave requested", "info"], "leave.approved": ["Leave approved", "ok"], "leave.rejected": ["Leave rejected", "bad"],
   "leave.cancelled": ["Leave request cancelled", ""],
@@ -1091,7 +1095,7 @@ const ACTIONS = {
   "guard.released": ["Held-back clause allowed by HR", "warn"],
 };
 const GROUPS = [["", "All activity"], ["auth.", "Sign-ins"], ["document.", "Documents"], ["clause.", "Clause edits"],
-  ["kb.", "Publishing"], ["user.", "People"], ["parameters.", "Parameters"], ["settings.", "Settings"],
+  ["kb.", "Publishing"], ["user.", "People"], ["access.", "Access requests"], ["parameters.", "Parameters"], ["settings.", "Settings"],
   ["announcement.", "Announcements"], ["channel.", "Community"], ["review.", "Answer reviews"],
   ["claim.", "Claims"], ["leave.", "Leave"], ["guard.", "Prompt injection guard"]];
 const actionLabel = (a) => ACTIONS[a] || [a.replace(/[._]/g, " ").replace(/^\w/, (m) => m.toUpperCase()), ""];
@@ -1100,38 +1104,96 @@ function detailText(d) {
     : v && typeof v === "object" ? JSON.stringify(v) : v}`).join(" · ");
 }
 
+const rupee = (n) => Number(n).toLocaleString("en-IN", { style: "currency", currency: "INR" });
+const dayOf = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+const said = (v) => Array.isArray(v) ? (v.join(", ") || "none") : v === null || v === undefined || v === "" ? "empty" : v === true ? "yes" : v === false ? "no" : String(v);
+const FIELD = { is_active: "Active", included: "Used in answers", supersedes: "Replaces", tiers: "City tiers", department: "Team" };
+const fieldName = (k) => FIELD[k] || k.replace(/_/g, " ").replace(/^\w/, (m) => m.toUpperCase());
+
+// What happened, in plain sentences. Older entries have fewer details, so every part is optional.
+function story(r) {
+  const d = r.detail || {}, [kind] = r.action.split("."), who = r.about || d.employee || d.email;
+  const lines = [];
+  if (kind === "claim" && d.amount_inr !== undefined && r.action !== "claim.allowance") {
+    lines.push(`${rupee(d.amount_inr)}${d.employee ? ` for ${d.employee}` : ""}${d.type ? `, ${d.type}` : ""}${d.vendor ? `, paid to ${d.vendor}` : ""}${d.spent_on ? `, spent on ${dayOf(d.spent_on)}` : ""}.`);
+    if (d.receipt === false) lines.push("Sent without a receipt.");
+    if (d.late) lines.push("Sent after the deadline.");
+    if (d.warnings?.length) lines.push(`Warnings HR saw: ${d.warnings.map((w) => REASONS[w]?.[0] || w).join(", ")}.`);
+  } else if (r.action === "claim.priority") lines.push(`Set to ${d.priority}.`);
+  else if (r.action === "claim.allowance") lines.push(`${d.team}, ${d.month}: ${rupee(d.amount_inr)}${d.was_inr === null ? "" : `, was ${rupee(d.was_inr)}`}.`);
+  else if (kind === "leave" && d.from) lines.push(`${d.employee ? `${d.employee}, ` : ""}${d.kind ? `${d.kind} leave, ` : ""}${dayOf(d.from)}${d.to === d.from ? "" : ` to ${dayOf(d.to)}`}${d.days ? `, ${d.days} working day${d.days === 1 ? "" : "s"}` : ""}.`);
+  else if (d.was) {
+    if (who) lines.push(`${who}.`);
+    for (const k of Object.keys(d.was)) if (said(d.was[k]) !== said(d[k])) lines.push(`${fieldName(k)}: ${said(d.was[k])}, changed to ${said(d[k])}.`);
+  } else if (r.action === "kb.publish") {
+    const n = ["new", "changed", "removed"].filter((k) => d[k]?.length).map((k) => `${d[k].length} ${k} (${d[k].join(", ")})`);
+    lines.push(`${num(d.clauses)} clauses from ${num(d.documents)} documents.${n.length ? ` ${n.join(", ")}.` : ""}`);
+  } else if (r.action === "guard.blocked") lines.push(`In a ${d.where === "test console" ? "test console question" : "question to the assistant"}. What it tried: ${said(d.kind)}.`);
+  else if (r.action === "guard.held") lines.push(`Clauses waiting for HR to read: ${said(d.clauses)}.`);
+  else if (r.action === "auth.login_failed") lines.push(`Tried with ${r.target}.`);
+  else if (d.title || d.filename || d.name) lines.push(`${d.title || d.filename || d.name}.`);
+  else if (who && who !== r.actor && who !== r.name) lines.push(`${who}.`);
+  return lines;
+}
+
 async function audit(page) {
-  const rows = await api.get("/api/admin/audit?limit=500");
-  const q = h("input", { class: "input", type: "search", placeholder: "Search people, actions, targets", "aria-label": "Search the audit log",
+  const SIZE = 200;
+  let rows = await api.get(`/api/admin/audit?limit=${SIZE}`), more = rows.length === SIZE;
+  const by = (r) => r.name || r.actor || (/^(auth|access)\./.test(r.action) ? "Someone not signed in" : "System");
+  const q = h("input", { class: "input", type: "search", placeholder: "Search a name, claim or action", "aria-label": "Search the audit log",
     style: { maxWidth: "300px" }, oninput: () => draw() });
   const group = h("select", { class: "input", style: { maxWidth: "200px" }, "aria-label": "Filter by type", onchange: () => draw() },
     GROUPS.map(([v, l]) => h("option", { value: v }, l)));
-  const count = h("span", { class: "small muted" });
-  const tbody = h("tbody");
+  const person = h("select", { class: "input", style: { maxWidth: "200px" }, "aria-label": "Filter by person", onchange: () => draw() });
+  const count = h("span", { class: "small muted", role: "status" });
+  const list = h("div", { class: "audit-log" });
+  const text = (r) => [by(r), r.actor, r.action, actionLabel(r.action)[0], r.target, r.target?.replace(":", " "), r.ip, r.detail?.reason, ...story(r)].join(" ").toLowerCase();
   const visible = () => {
     const t = q.value.trim().toLowerCase();
-    return rows.filter((r) => r.action.startsWith(group.value) && (!t ||
-      [r.actor, r.action, actionLabel(r.action)[0], r.target, r.ip, detailText(r.detail)].some((x) => (x || "").toLowerCase().includes(t))));
+    return rows.filter((r) => r.action.startsWith(group.value) && (!person.value || by(r) === person.value) && (!t || text(r).includes(t)));
   };
   const exportCsv = () => {
-    const lines = [["time_utc", "who", "action", "target", "details", "ip"].join(",")].concat(visible().map((r) =>
-      [r.ts, r.actor || "system", r.action, r.target, detailText(r.detail), r.ip].map(csvCell).join(",")));
+    const lines = [["time_utc", "who", "email", "action", "target", "what_happened", "reason", "all_details", "ip"].join(",")].concat(visible().map((r) =>
+      [r.ts, by(r), r.actor || "", r.action, r.target, story(r).join(" "), r.detail?.reason || "", detailText(r.detail), r.ip].map(csvCell).join(",")));
     download(`claimsense-audit-${new Date().toISOString().slice(0, 10)}.csv`, lines.join(String.fromCharCode(10)));
   };
-  function draw() {
-    const list = visible();
-    count.textContent = `${list.length} of ${rows.length} events`;
-    clear(tbody).append(...(list.length ? list.map((r) => {
-      const [label, kind] = actionLabel(r.action);
-      return h("tr", {},
-        h("td", { class: "small", style: { whiteSpace: "nowrap" } }, dateTime(r.ts)),
-        h("td", {}, r.actor ? h("div", { class: "who-cell" }, ava(r.actor, "sm"), h("span", { class: "small" }, r.actor)) : h("span", { class: "muted small" }, "System")),
-        h("td", {}, badge(kind, label)),
-        h("td", { class: "mono small" }, r.target || ""),
-        h("td", { class: "small muted clip", title: detailText(r.detail) }, detailText(r.detail)),
-        h("td", { class: "mono small muted" }, r.ip || ""));
-    }) : [h("tr", {}, h("td", { colspan: "6" }, h("div", { class: "empty" }, h("b", {}, "Nothing matches"), "Try a different search or filter.")))]));
+  function entry(r) {
+    const [label] = actionLabel(r.action), d = r.detail || {};
+    const facts = [["Record", r.target], ["Email", r.actor], ["IP address", r.ip], ["Action code", r.action], ["All details", detailText(d)]].filter(([, v]) => v);
+    const about = /^(claim|leave):/.test(r.target || "") ? r.target.replace("claim:", "Claim ").replace("leave:", "Leave request ") : "";
+    return h("li", {},
+      h("div", { class: "audit-log-what" },
+        h("div", { class: "audit-log-h" }, h("b", {}, label), about ? h("span", { class: "muted" }, about) : null),
+        story(r).map((x) => h("p", {}, x)),
+        d.reason ? h("blockquote", {}, h("span", { class: "small muted" }, "HR's reason"), d.reason)
+          : "reason" in d && /rejected$/.test(r.action) ? h("p", { class: "muted" }, "HR did not write a reason.") : null,
+        h("details", { class: "small" }, h("summary", {}, "Details", svg("right")), h("dl", {}, facts.map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd", {}, v)))))),
+      h("div", { class: "audit-log-by" }, h("span", {}, by(r)),
+        h("time", { class: "small muted", datetime: r.ts }, new Date(r.ts).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }))));
   }
+  function draw() {
+    const names = [...new Set(rows.map(by))].sort(), chosen = person.value;
+    clear(person).append(h("option", { value: "" }, "Everyone"), ...names.map((n) => h("option", { value: n }, n)));
+    person.value = chosen;
+    const found = visible(), days = new Map();
+    for (const r of found) {
+      const key = new Date(r.ts).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+      if (!days.has(key)) days.set(key, []);
+      days.get(key).push(r);
+    }
+    count.textContent = found.length === rows.length ? `${num(rows.length)} entries` : `${num(found.length)} of ${num(rows.length)} entries`;
+    clear(list).append(...(found.length ? [...days].map(([d, items]) => h("section", { class: "card" }, h("h2", {}, d), h("ol", {}, items.map(entry))))
+      : [h("div", { class: "card empty" }, h("b", {}, "Nothing matches"), more ? "Try a different search, or load older entries." : "Try a different search or filter.")]));
+    older.hidden = !more;
+  }
+  const older = h("button", { class: "btn", onclick: async () => {
+    older.disabled = true;
+    try {
+      const next = await api.get(`/api/admin/audit?limit=${SIZE}&before=${rows.at(-1).id}`);
+      rows = rows.concat(next); more = next.length === SIZE;
+      draw();
+    } catch (e) { toast(e.message, "bad"); } finally { older.disabled = false; }
+  } }, "Load older entries");
   const seal = h("p", { class: "small muted", role: "status" });
   const check = h("button", { class: "btn", onclick: async () => {
     check.disabled = true;
@@ -1142,11 +1204,9 @@ async function audit(page) {
         : h("span", {}, badge("bad", "Problem found"), ` ${r.problems.join("; ")}`));
     } catch (e) { toast(e.message, "bad"); } finally { check.disabled = false; }
   } }, svg("shield"), "Check integrity");
-  page.append(header("Audit log", "Sign-ins, uploads, edits, publishes and account changes. Kept for compliance; it cannot be edited from the app.", check,
+  page.append(header("Audit log", "Who did what, when, and why. It cannot be edited from the app.", check,
     h("button", { class: "btn", onclick: exportCsv }, svg("down"), "Export CSV")));
-  page.append(seal, h("div", { class: "toolbar" }, q, group, count));
-  page.append(h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", { class: "table" },
-    h("thead", {}, h("tr", {}, ["When", "Who", "Action", "Target", "Details", "IP"].map((x) => h("th", {}, x)))), tbody))));
+  page.append(seal, h("div", { class: "toolbar" }, q, group, person, count), list, h("div", { class: "audit-log-more" }, older));
   draw();
 }
 

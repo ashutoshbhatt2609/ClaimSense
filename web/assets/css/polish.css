@@ -65,3 +65,42 @@
    The 12px out and back in keep the cards' shadows from being cut off where the page scrolls. */
 .shell-main > .view { max-width: none; width: auto; margin: 0 -12px; padding: 0 12px 24px; }
 .shell-main > .view > :is(.claims, .news-in, .nl) { max-width: none; padding: 0; }
+
+/* ---------- Audit log: plain text in black and white ---------- */
+.audit-log { display: grid; gap: 16px; }
+.audit-log > .card { padding: 20px 24px 4px; }
+.audit-log h2 { font-size: 16px; }
+.audit-log ol { margin: 8px 0 0; padding: 0; list-style: none; }
+.audit-log li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; align-items: start; padding: 16px 0; border-top: 1px solid var(--line-2); }
+.audit-log li:first-child { border-top: 0; }
+.audit-log-what { display: grid; gap: 4px; overflow-wrap: anywhere; line-height: 1.5; color: var(--ink-2); }
+.audit-log-what p { margin: 0; }
+.audit-log-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; color: var(--ink); }
+.audit-log-h b { font-size: 15px; font-weight: 600; }
+.audit-log blockquote { display: grid; gap: 1px; margin: 6px 0 2px; padding: 9px 14px; border-radius: 12px; background: var(--surface-2); color: var(--ink); }
+.audit-log-by { display: grid; justify-items: end; gap: 2px; max-width: 220px; line-height: 1.5; text-align: right; overflow-wrap: anywhere; }
+.audit-log-by time { font-variant-numeric: tabular-nums; }
+.audit-log summary { display: inline-flex; align-items: center; gap: 3px; width: fit-content; color: var(--muted); list-style: none; cursor: pointer; }
+.audit-log summary::-webkit-details-marker { display: none; }
+.audit-log summary:hover { color: var(--ink); }
+.audit-log summary svg { width: 13px; height: 13px; transition: transform .16s ease-out; }
+.audit-log [open] > summary svg { transform: rotate(90deg); }
+.audit-log dl { display: grid; gap: 4px; margin: 8px 0 0; }
+.audit-log dl > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; }
+.audit-log dt { color: var(--muted); }
+.audit-log dd { margin: 0; }
+.audit-log-more { display: flex; justify-content: center; padding: 16px 0; }
+@media (max-width: 640px) {
+  .audit-log > .card { padding: 18px 16px 4px; }
+  .audit-log li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .audit-log-by { grid-row: 1; display: flex; flex-wrap: wrap; justify-self: start; align-items: baseline; gap: 0 8px; max-width: none; text-align: left; }
+}
+@media (prefers-reduced-motion: reduce) { .audit-log summary svg { transition: none; } }
+
+/* ---------- What HR reads before deciding ---------- */
+.decide-box { display: grid; gap: 14px; overflow-wrap: anywhere; line-height: 1.5; }
+.decide-box p { margin: 2px 0 0; }
+.decide-box ul, .decide-list { display: grid; gap: 10px; margin: 6px 0 0; padding: 0 0 0 18px; }
+.decide-box li b { font-weight: 600; }
+.lv-reason p { margin: 2px 0 0; }
+.lv-facts { display: grid; gap: 4px; margin: 0; padding: 0 0 0 18px; color: var(--ink-2); }

@@ -213,6 +213,7 @@ def patch_clause(clause_id: int, body: ClausePatch, request: Request, admin: Use
         raise HTTPException(404, "Clause not found")
     params = services(request).kb.draft(s).params
     changes = body.model_dump(exclude_unset=True)
+    was = {k: getattr(c, k) for k in changes}
     if "grades" in changes:
         bad = [g for g in changes["grades"] or [] if g not in params.grades]
         if bad:
@@ -239,7 +240,7 @@ def patch_clause(clause_id: int, body: ClausePatch, request: Request, admin: Use
         c.included = bool(changes["included"])
     c.edited = True
     c.document.updated_at = utcnow()
-    audit.record(s, "clause.edit", admin, f"clause:{c.key}", {k: v for k, v in changes.items()})
+    audit.record(s, "clause.edit", admin, f"clause:{c.key}", {**changes, "was": was}, client_ip(request))
     s.commit()
     return _clause_out(c)
 
@@ -453,13 +454,14 @@ def patch_user(user_id: int, body: UserPatch, request: Request, admin: User = De
             raise HTTPException(400, str(e))
     if "city" in changes:
         changes["city"] = (changes["city"] or "").strip().title() or None
+    was = {k: getattr(u, k) for k in changes}
     for k, v in changes.items():
         setattr(u, k, v)
     if changes.get("is_active") is False:
         from ..models import AuthSession
         for sess in s.scalars(select(AuthSession).where(AuthSession.user_id == u.id, AuthSession.revoked_at.is_(None))):
             sess.revoked_at = utcnow()
-    audit.record(s, "user.update", admin, f"user:{u.id}", changes, ip=client_ip(request))
+    audit.record(s, "user.update", admin, f"user:{u.id}", {**changes, "was": was}, ip=client_ip(request))
     s.commit()
     return _user_out(u, params)
 
@@ -595,10 +597,19 @@ def eval_results():
 
 
 @router.get("/audit")
-def audit_log(limit: int = 100, s: Session = Depends(get_db)):
-    rows = s.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(min(max(limit, 1), 500)))
-    return [{"id": r.id, "ts": r.ts.isoformat() + "Z", "actor": r.actor_email, "action": r.action, "target": r.target,
-             "detail": r.detail, "ip": r.ip} for r in rows]
+def audit_log(limit: int = 100, before: int | None = None, s: Session = Depends(get_db)):
+    """Newest first. `before` is the id of the oldest entry already shown, for the next page."""
+    q = select(AuditLog).order_by(AuditLog.id.desc()).limit(min(max(limit, 1), 500))
+    rows = s.scalars(q.where(AuditLog.id < before) if before else q).all()
+
+    def number(r) -> int | None:
+        kind, _, ident = (r.target or "").partition(":")
+        return int(ident) if kind == "user" and ident.isdecimal() else None
+
+    ids = {r.actor_id for r in rows} | {number(r) for r in rows}
+    names = dict(s.execute(select(User.id, User.name).where(User.id.in_(ids - {None}))).all())
+    return [{"id": r.id, "ts": r.ts.isoformat() + "Z", "actor": r.actor_email, "name": names.get(r.actor_id), "action": r.action,
+             "target": r.target, "about": names.get(number(r)), "detail": r.detail, "ip": r.ip} for r in rows]
 
 
 @router.get("/audit/integrity")

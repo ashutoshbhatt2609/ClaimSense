@@ -150,7 +150,10 @@ export async function mountLeaveAdmin(root, onChange) {
     return h("article", { class: "card lv-card" },
       h("div", { class: "lv-top" }, h("div", {}, h("b", {}, r.name), h("div", { class: "small muted" }, `${r.team}, ${r.employee}`)), badge(r)),
       h("div", { class: "lv-when" }, h("b", { class: "lv-dates" }, dates(r)), h("span", { class: "muted" }, `${r.kind_label}, ${dayCount(r.days)}`)),
-      h("p", { class: "lv-reason" }, r.reason),
+      h("div", { class: "lv-reason" }, h("b", {}, "Reason"), h("p", {}, r.reason)),
+      r.status === "pending" ? h("ul", { class: "lv-facts small" },
+        h("li", {}, r.taken ? `Already approved in ${r.start_on.slice(0, 4)}: ${dayCount(r.taken)}.` : `No leave approved yet in ${r.start_on.slice(0, 4)}.`),
+        h("li", {}, r.away.length ? `Also away from ${r.team} on these days: ${r.away.join(", ")}.` : `Nobody else from ${r.team} is away on these days.`)) : null,
       h("p", { class: "small muted" }, `Asked on ${dateTime(r.requested_at)}.`,
         r.reviewer ? ` ${STATUS[r.status][1]} by ${r.reviewer} on ${dateTime(r.decided_at)}.` : "", r.decision_note ? ` Note: ${r.decision_note}` : ""),
       row.children.length ? row : null);
@@ -159,7 +162,7 @@ export async function mountLeaveAdmin(root, onChange) {
   async function reject(button, r) {
     const reason = h("textarea", { class: "input", rows: 3, maxlength: 300 });
     const yes = await modal({ title: "Reject this leave request?", body: [h("p", { class: "muted" }, `${r.name}, ${r.kind_label.toLowerCase()}, ${dates(r)}.`),
-      field("Reason (optional)", reason, "The employee can read this.")],
+      field("Reason (optional)", reason, "The employee can read this. It is saved in the audit log.")],
       actions: [{ label: "Cancel", value: false }, { label: "Reject request", kind: "danger solid", submit: true, onClick: () => true }] });
     if (yes) await decide(button, r, "rejected", reason.value);
   }

@@ -121,7 +121,7 @@ def attention(rows: list[dict], duplicates: dict[int, list[dict]]) -> dict[int, 
             why.append("original")
         if (ai.get("lookup") or {}).get("found") == "no":
             why.append("place")
-        if guard.scan(" \n".join(str(r.get(f) or "") for f in ("vendor", "declaration", "late_reason"))) or ai.get("orders"):
+        if guard.scan(" \n".join(str(r.get(f) or "") for f in ("vendor", "purpose", "declaration", "late_reason"))) or ai.get("orders"):
             why.append("injection")                      # the form or the bill tries to instruct the AI check
         if r["submitted_at"] and datetime.fromisoformat(r["submitted_at"]) < slow:
             why.append("waiting")

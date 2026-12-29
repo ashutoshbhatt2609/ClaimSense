@@ -1,4 +1,4 @@
-import { api, clear, confirmBox, dateTime, field as labelled, h, modal, toast } from "./core.js";
+import { api, clear, dateTime, field as labelled, h, modal, toast } from "./core.js";
 
 const categories = {
   other: "Other or unspecified", hotel: "Hotel", lodging: "Multi-night lodging",
@@ -34,7 +34,7 @@ function waitingLabel(submittedAt) {
   return `Waiting ${days} ${days === 1 ? "day" : "days"}`;
 }
 
-const REASONS = { over: ["Over the limit", "bad"], late: ["Late", "warn"], duplicate: ["Possible duplicate", "warn"], ai: ["AI says look closer", "warn"], original: ["Bill may not be original", "bad"], place: ["Business not found online", "warn"], injection: ["Text aimed at the AI", "bad"], waiting: ["Waiting longest", "info"] };
+export const REASONS = { over: ["Over the limit", "bad"], late: ["Late", "warn"], duplicate: ["Possible duplicate", "warn"], ai: ["AI says look closer", "warn"], original: ["Bill may not be original", "bad"], place: ["Business not found online", "warn"], injection: ["Text aimed at the AI", "bad"], waiting: ["Waiting longest", "info"] };
 const STATE_TEXT = { done: "Done", current: "Waiting", rejected: "Rejected" };
 
 // Where a claim is: submitted, then HR's decision.
@@ -91,6 +91,30 @@ function duplicates(b, money) {
     `claim ${d.id}, ${d.employee}, ${dayText(d.spent_on)}, ${money(d.paise)}, ${d.status}`));
 }
 
+// Every warning on a claim, as one plain sentence that says why.
+function warningLines(b, money) {
+  const c = b.ai_check || {};
+  const why = {
+    over: () => b.check,
+    late: () => `The employee's reason: ${b.late_reason}`,
+    duplicate: () => duplicates(b, money),
+    ai: () => c.reason,
+    original: () => c.signs || "The AI saw signs that the bill was changed or made up.",
+    place: () => c.lookup?.note,
+    injection: () => "The claim or the bill has text that tries to give the AI orders. Read both yourself.",
+    waiting: () => waitingLabel(b.submitted_at),
+  };
+  return b.reasons.map(r => h("li", {}, h("b", {}, REASONS[r][0]), h("div", {class:"small"}, why[r]())));
+}
+
+// What HR reads before pressing Approve or Reject: the employee's reason first, then every warning with its cause.
+function beforeDeciding(b, money) {
+  return h("div", {class:"card-sub decide-box"},
+    h("div", {}, h("b", {}, "What it was for"), h("p", {class: b.purpose ? "" : "muted"}, b.purpose || "The employee did not write this.")),
+    b.declaration ? h("div", {}, h("b", {}, "No receipt. The employee says"), h("p", {}, b.declaration)) : null,
+    b.reasons?.length ? h("div", {}, h("b", {}, "Check before you decide"), h("ul", {}, warningLines(b, money))) : null);
+}
+
 const dayText = iso => new Date(iso + "T00:00:00").toLocaleDateString("en-IN", {day:"numeric", month:"short", year:"numeric"});
 
 function nextStep(b) {
@@ -112,7 +136,7 @@ export async function mountClaims(target, user, personal = false) {
 <div id="read-box" hidden><button type="button" class="btn sm" id="read">Fill in from receipt</button><p class="hint"><span id="read-by"></span> Check every value before you submit.</p></div><p class="hint" id="check-note" hidden></p></div>
 <label class="row"><input type="checkbox" id="lost"> <span>I lost the receipt</span></label>
 <div id="lost-box" class="card-sub stack" hidden><p class="small" id="lost-rule"></p>
-<div class="field"><label for="c-declaration">What was it for, and how was it lost?</label><textarea id="c-declaration" class="input" name="declaration" rows="2" maxlength="500"></textarea></div>
+<div class="field"><label for="c-declaration">How was it lost?</label><textarea id="c-declaration" class="input" name="declaration" rows="2" maxlength="500"></textarea></div>
 <label class="row"><input type="checkbox" id="lost-true"> <span>I confirm that I paid this amount and that this is true</span></label></div>
 <div class="grid-2"><div class="field"><label for="c-date">Expense date</label><input id="c-date" class="input" name="spent_on" type="date" required></div>
 <div class="field"><label for="c-amount">Amount (INR)</label><input id="c-amount" class="input" name="amount" type="number" min=".01" max="10000000" step=".01" required></div></div>
@@ -120,6 +144,7 @@ export async function mountClaims(target, user, personal = false) {
 <div class="field"><label for="c-city">Expense city</label><input id="c-city" class="input" name="city" maxlength="80"></div></div>
 <div class="grid-2"><div class="field" id="nights-box" hidden><label for="c-nights">Number of nights</label><input id="c-nights" class="input" name="nights" type="number" min="1" max="60" step="1" value="1"></div>
 <div class="field"><label for="c-vendor">Paid to (optional)</label><input id="c-vendor" class="input" name="vendor" maxlength="120"></div></div>
+<div class="field"><label for="c-purpose">What was it for?</label><textarea id="c-purpose" class="input" name="purpose" rows="2" maxlength="300" required></textarea><p class="hint">HR reads this before deciding. For example: dinner with a client in Pune.</p></div>
 <div class="field" id="late-box" hidden><label for="c-late">Why is this claim late?</label><textarea id="c-late" class="input" name="late_reason" rows="2" maxlength="500"></textarea><p class="hint" id="late-rule"></p></div>
 <p id="limit" class="alert" role="status" hidden></p>
 <div><button class="btn primary">Submit claim</button></div></form>
@@ -239,7 +264,7 @@ export async function mountClaims(target, user, personal = false) {
   }
 
   function billCard(b) {
-    const own = b.employee === user.email, open = b.status === "pending";
+    const own = b.employee === user.email, open = b.status === "pending", deciding = admin && open;
     const card = h("article", {class:"card stack claim", "data-id":b.id},
       h("div", {class:"row wrap"}, h("b", {class:"claim-amount"}, money(b.paise)), h("span", {}, categories[b.category] || "Other or unspecified"),
         b.nights > 1 ? h("span", {}, `${b.nights} nights`) : null,
@@ -249,11 +274,12 @@ export async function mountClaims(target, user, personal = false) {
       admin && open ? h("p", {class:"small muted", title: b.submitted_at ? new Date(b.submitted_at).toLocaleString() : ""}, waitingLabel(b.submitted_at)) : tracker(b),
       own && !admin ? h("p", {class:"small"}, nextStep(b)) : null,
       b.decision_note ? h("p", {class:"small"}, h("b", {}, "HR's reason: "), b.decision_note) : null,
-      open || !b.check.startsWith("Manual review") ? h("p", {class:"small muted"}, b.check) : null,
-      duplicates(b, money),
+      deciding ? beforeDeciding(b, money) : b.purpose ? h("p", {class:"small"}, h("b", {}, "What it was for: "), b.purpose) : null,
+      (open || !b.check.startsWith("Manual review")) && !(deciding && b.reasons?.includes("over")) ? h("p", {class:"small muted"}, b.check) : null,
+      deciding ? null : duplicates(b, money),
       aiCheck(b, money),
-      b.late_reason ? h("p", {class:"small"}, h("b", {}, "Late because: "), b.late_reason) : null,
-      b.declaration ? h("p", {class:"small"}, h("b", {}, "No receipt. Employee's statement: "), b.declaration)
+      b.late_reason && !deciding ? h("p", {class:"small"}, h("b", {}, "Late because: "), b.late_reason) : null,
+      b.declaration && deciding ? null : b.declaration ? h("p", {class:"small"}, h("b", {}, "No receipt. Employee's statement: "), b.declaration)
         : b.has_receipt ? h("a", {class:"small", href:`/api/bills/${b.id}/receipt`}, "Download receipt") : null);
     if (admin && open && own) card.append(h("p", {class:"alert"}, "This is your own claim, so another person in HR has to approve or reject it."));
     const row = h("div", {class:"row wrap"});
@@ -276,15 +302,20 @@ export async function mountClaims(target, user, personal = false) {
 
   // A decision cannot be changed later, so a claim with a warning asks once more.
   async function approve(button, b) {
-    const warnings = (b.reasons || []).filter(r => r !== "waiting").map(r => REASONS[r][0]);
-    if (warnings.length && !await confirmBox("Approve this claim?", `${money(b.paise)} for ${b.employee}. ${warnings.join(". ")}.`, "Approve anyway")) return;
-    await decide(button, b, "approved", "");
+    const reasons = (b.reasons || []).filter(r => r !== "waiting");
+    if (!reasons.length) return decide(button, b, "approved", "");
+    const why = h("textarea", {class:"input", rows:2, maxlength:300});
+    const yes = await modal({ title: "Approve this claim?", body: [h("p", {class:"muted"}, `${money(b.paise)} for ${b.employee}. It has warnings:`),
+      h("ul", {class:"decide-list"}, warningLines({...b, reasons}, money)),
+      labelled("Why are you approving it? (optional)", why, "Saved in the audit log. The employee can read it too.")],
+      actions: [{ label: "Cancel", value: false }, { label: "Approve anyway", kind: "primary", submit: true, onClick: () => true }] });
+    if (yes) await decide(button, b, "approved", why.value);
   }
 
   async function reject(button, b) {
     const reason = h("textarea", {class:"input", rows:3, maxlength:300});
     const yes = await modal({ title: "Reject this claim?", body: [h("p", {class:"muted"}, `${money(b.paise)} for ${b.employee}.`),
-      labelled("Reason (optional)", reason, "The employee can read this.")],
+      labelled("Reason (optional)", reason, "The employee can read this. It is saved in the audit log.")],
       actions: [{ label: "Cancel", value: false }, { label: "Reject claim", kind: "danger solid", submit: true, onClick: () => true }] });
     if (yes) await decide(button, b, "rejected", reason.value);
   }
