@@ -169,9 +169,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return page("activate.html")
 
     @app.get("/bills", include_in_schema=False)
-    def bills_page(request: Request):
-        role, _ = signed_in(request)
-        return page("bills.html") if role else RedirectResponse("/login?next=/bills", status_code=303)
+    def bills_page():
+        return RedirectResponse("/app#claims", status_code=303)        # the old address of the Claims page
 
     @app.get("/app", include_in_schema=False)
     def employee_page(request: Request):

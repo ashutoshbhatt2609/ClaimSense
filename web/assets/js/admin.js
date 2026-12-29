@@ -1,7 +1,7 @@
 import { mountClaims, REASONS } from "./claims.js";
 import {
   diffText, keepTab, onTop,
-  api, boot, changePassword, clear, confirmBox, dateTime, download, errorBox, field, h, initials, inr, limitText, logo,
+  api, boot, changePassword, clear, confirmBox, dateTime, download, errorBox, field, h, inr, limitText, logo,
   modal, nightButton, num, pct, signOut, ava, longDate, fileSize, loader, csvCell, svg, switchEl, tierLabel, toast, when, $,
 } from "./core.js";
 import { announcementCard, countPill, mountCommunity, watchSummary } from "./community.js";

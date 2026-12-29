@@ -2,7 +2,6 @@
 import time
 
 from claimsense.assistant.prewarm import popular_questions
-from claimsense.config import Levers
 
 from .conftest import ADMIN, Api, make_settings
 

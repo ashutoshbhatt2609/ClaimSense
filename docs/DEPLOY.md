@@ -20,7 +20,6 @@ Everything below runs on free plans. It takes about 20 minutes, plus 10 for the 
 | Cache | Built-in in-memory cache | No Redis needed with one process |
 | Answers | Gemini API free plan (Flash-Lite and Flash) | Requests per minute and per day are capped. When the cap is reached, ClaimSense quotes the matching clause instead of failing |
 | Search | Built in (hashing embedder and word-match reranker), or **SIE** on a free Hugging Face Space (optional, step 4b) | The built-in search fits in 512 MB. SIE runs neural search models on Hugging Face's free CPU instead of on Render. The Space sleeps after about 48 idle hours; ClaimSense falls back to built-in search while it wakes |
-| Pitch deck | GitHub Pages or a Render static site | Free, never sleeps |
 
 > **Use sample data only on the free plan.** Google's terms say free Gemini API prompts and responses may be used to improve its products and may be read by human reviewers; paid use is excluded. ClaimSense masks phone, PAN, Aadhaar and bank numbers before anything reaches the model, but real employee questions belong on a paid key.
 
@@ -104,15 +103,6 @@ To use only one of SIE's two models, set `SIE_EMBED_MODEL=none` or `SIE_RERANK_M
 ### Step 5. Optional: Google sign-in
 
 Follow [Turn on Google sign-in](#3-turn-on-google-sign-in) below. It is free. Add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` to the web service's environment.
-
-### Step 6. Host the pitch deck (optional)
-
-The deck is one HTML file in the `claimsense-pitch` folder next to this project.
-
-First run `python -m addons.deploy.build_pitch_site`. It writes `claimsense-pitch/site/` with the updated deck as `index.html` and the original as `v1.html`, without changing the originals.
-
-- **GitHub Pages:** push the `site` folder to its own public repository, then **Settings → Pages → Deploy from a branch → main / root**.
-- **Render static site:** **New → Static Site**, pick that repository, leave the build command empty and set the publish directory to `.`.
 
 ### Before a demo
 

@@ -1,6 +1,6 @@
 # ClaimSense add-ons
 
-Everything here is separate from the core app. Nothing in `claimsense/`, `web/`, `eval/`, `tests/` or the original pitch deck is changed. Delete this folder and ClaimSense is exactly as it was.
+Everything here is separate from the core app. Nothing in `claimsense/`, `web/`, `eval/` or `tests/` is changed. Delete this folder and ClaimSense is exactly as it was.
 
 | What | Command | Output |
 |---|---|---|
@@ -8,14 +8,12 @@ Everything here is separate from the core app. Nothing in `claimsense/`, `web/`,
 | Extended evaluation with the real model | `python -m addons.eval_plus --real` | `addons/results/gemini/` |
 | Load test on a throwaway server | `python -m addons.loadtest_plus` | `addons/results/<mode>/loadtest.*` |
 | Load test with the real model | `python -m addons.loadtest_plus --real --steps 25,50,100` | same |
-| Updated pitch deck (new copy) | `python -m addons.build_pitch` | `../claimsense-pitch/index-v2.html` |
 | App with the HR pilot page | `python -m uvicorn addons.app:app --port 8000` | `http://localhost:8000/addons/pilot` |
 | SIE search (embeddings + reranking) | set `SIE_URL` (and `SIE_API_KEY`) in `.env`; see `addons/sie.py` | used by `addons.app` and `eval_plus --sie` |
 | Built-in search vs SIE | `python -m addons.sie_compare` | `addons/results/sie-compare.md` |
 | Stand-in SIE server (tests the wiring only) | `python -m addons.fake_sie --port 8080` | |
 | SIE on a free Hugging Face Space | upload `addons/deploy/sie-space/` | see its README |
 | Free Render deploy with add-ons | `addons/deploy/Dockerfile`, `addons/deploy/render-free.yaml` | see docs/DEPLOY.md |
-| Pitch deck folder for static hosting | `python -m addons.deploy.build_pitch_site` | `../claimsense-pitch/site/` |
 | Add-on tests | `python -m pytest addons/tests` | |
 
 `--real` needs `GEMINI_API_KEY=...` in `.env`. It makes paid model calls (a few rupees for the eval; the load test makes many more).
