@@ -46,6 +46,9 @@ function waitingLabel(submittedAt) {
   return `Waiting ${days} ${days === 1 ? "day" : "days"}`;
 }
 
+// Claims sent before 29 December 2026 were saved with "INR 7000"; show them like every other amount.
+const checkText = (b) => b.check.replace(/INR (\d+(?:\.\d+)?)/g, (_, n) => `₹${Number(n).toLocaleString("en-IN")}`);
+
 export const REASONS = { over: ["Over the limit", "bad"], late: ["Late", "warn"], duplicate: ["Possible duplicate", "warn"], ai: ["AI says look closer", "warn"], original: ["Bill may not be original", "bad"], place: ["Business not found online", "warn"], injection: ["Text aimed at the AI", "bad"], waiting: ["Waiting longest", "info"] };
 const STATE_TEXT = { done: "Done", current: "Waiting", rejected: "Rejected" };
 
@@ -107,7 +110,7 @@ function duplicates(b, money) {
 function warningLines(b, money) {
   const c = b.ai_check || {};
   const why = {
-    over: () => b.check,
+    over: () => checkText(b),
     late: () => `The employee's reason: ${b.late_reason}`,
     duplicate: () => duplicates(b, money),
     ai: () => c.reason,
@@ -287,7 +290,7 @@ export async function mountClaims(target, user, personal = false) {
       own && !admin ? h("p", {class:"small"}, nextStep(b)) : null,
       b.decision_note ? h("p", {class:"small"}, h("b", {}, "HR's reason: "), b.decision_note) : null,
       deciding ? beforeDeciding(b, money) : b.purpose ? h("p", {class:"small"}, h("b", {}, "What it was for: "), b.purpose) : null,
-      (open || !b.check.startsWith("Manual review")) && !(deciding && b.reasons?.includes("over")) ? h("p", {class:"small muted"}, b.check) : null,
+      (open || !b.check.startsWith("Manual review")) && !(deciding && b.reasons?.includes("over")) ? h("p", {class:"small muted"}, checkText(b)) : null,
       deciding ? null : duplicates(b, money),
       aiCheck(b, money),
       b.late_reason && !deciding ? h("p", {class:"small"}, h("b", {}, "Late because: "), b.late_reason) : null,

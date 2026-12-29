@@ -61,16 +61,15 @@ function shell() {
 }
 
 async function refreshRequestCount() {
+  if (document.hidden) return;
   try {
-    const c = await api.get("/api/admin/access-requests/count");
+    const [c, r, lv] = await Promise.all(["/api/admin/access-requests/count", "/api/admin/reviews/count", "/api/leave/count"].map((u) => api.get(u)));
     const link = $('#nav a[data-route="employees"]');
     link?.querySelector(".pill-count")?.remove();
     if (c.pending) link?.append(countPill(c.pending, "access requests waiting"));
-    const r = await api.get("/api/admin/reviews/count");
     const rl = $('#nav a[data-route="reviews"]');
     rl?.querySelector(".pill-count")?.remove();
     if (r.open) rl?.append(countPill(r.open, "answers to review"));
-    const lv = await api.get("/api/leave/count");
     const ll = $('#nav a[data-route="leave"]');
     ll?.querySelector(".pill-count")?.remove();
     if (lv.pending) ll?.append(countPill(lv.pending, "leave requests waiting"));
@@ -79,9 +78,9 @@ async function refreshRequestCount() {
 
 // policy files in the sidebar, after the reference's "Materials" list
 async function sideFiles() {
-  const box = clear($("#side-files"));
   let docs = [];
   try { docs = await api.get("/api/admin/documents"); } catch { return; }
+  const box = clear($("#side-files"));                       // only now, so the list never blinks or shows twice
   box.append(h("div", { class: "head" }, h("span", {}, "Policy files"),
     h("a", { href: "#documents", title: "Upload policy files", "aria-label": "Upload policy files", style: { padding: "0" } }, svg("folderplus"))));
   if (!docs.length) box.append(h("p", { class: "small muted", style: { padding: "0 12px" } }, "No files yet"));
@@ -308,7 +307,7 @@ function gauge(frac, label) {
 // ================================================================ documents
 async function documents(page) {
   const list = h("div");
-  const fileInput = h("input", { type: "file", multiple: true, class: "sr-only", accept: ".pdf,.docx,.xlsx,.csv,.md,.markdown,.txt", onchange: (e) => upload([...e.target.files]) });
+  const fileInput = h("input", { type: "file", multiple: true, class: "sr-only", "aria-label": "Choose policy files", accept: ".pdf,.docx,.xlsx,.csv,.md,.markdown,.txt", onchange: (e) => upload([...e.target.files]) });
   const zone = h("div", { class: "dropzone" },
     h("div", { class: "ico" }, svg("upload")),
     h("div", { style: { flex: 1 } }, h("b", {}, "Drop HR policy files here"),
@@ -348,7 +347,7 @@ async function documents(page) {
         h("ul", {}, kb.draft.warnings.map((w) => h("li", {}, w))))));
     }
     if (!docs.length) { list.append(h("div", { class: "card" }, h("div", { class: "empty" }, h("b", {}, "No documents yet"), "Upload your first HR policy above."))); }
-    else list.append(h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", { class: "table" },
+    else list.append(h("div", { class: "card" }, h("div", { class: "table-wrap" }, h("table", { class: "table docs" },
       h("thead", {}, h("tr", {}, ["Document", "Status", "Clauses", "Extraction", "Uploaded", ""].map((x) => h("th", {}, x)))),
       h("tbody", {}, docs.map((d) => {
         const st = d.status === "ready" && d.live ? "live" : d.status;
@@ -521,14 +520,14 @@ async function parameters(page) {
   if (p.notes.length) page.append(h("div", { class: "alert" }, h("div", {}, h("b", {}, "What was found in the documents"), h("ul", {}, p.notes.map((n) => h("li", {}, n))))));
 
   // grades + tiers
-  const gradeInput = h("input", { class: "input", value: e.grades.join(", "), style: { maxWidth: "360px" } });
+  const gradeInput = h("input", { class: "input", "aria-label": "Grades, lowest to highest", value: e.grades.join(", "), style: { maxWidth: "360px" } });
   const defSel = h("select", { class: "input", style: { maxWidth: "200px" }, onchange: (ev) => put({ default_tier: ev.target.value }, "Default tier updated") },
     e.tiers.map((t) => h("option", { value: t, selected: t === e.default_tier }, tierLabel(t))));
   page.append(h("div", { class: "cols even" },
     h("div", { class: "card" }, h("div", { class: "card-h" }, h("h2", {}, "Grade scheme"), src("grades")),
       h("div", { class: "card-b stack" },
         h("div", { class: "chips" }, e.grades.map((g) => h("span", { class: "chip static on" }, g))),
-        h("p", { class: "small muted" }, "Lowest to highest. Ranges in the policies (\"L1 to L3\") and employee records use these labels."),
+        h("p", { class: "small muted" }, "Lowest to highest. Ranges in the policies" + (e.grades.length > 2 ? ` ("${e.grades[0]} to ${e.grades[2]}")` : "") + " and employee records use these labels."),
         h("div", { class: "row" }, gradeInput, h("button", { class: "btn", onclick: () => put({ grades: gradeInput.value.split(",").map((x) => x.trim()).filter(Boolean) }, "Grade scheme updated") }, "Save")))),
     h("div", { class: "card" }, h("div", { class: "card-h" }, h("h2", {}, "City tiers"), src("tiers")),
       h("div", { class: "card-b stack" },
@@ -537,12 +536,12 @@ async function parameters(page) {
 
   // cities
   const cities = Object.entries(e.cities).sort((a, b) => a[1].localeCompare(b[1]) || a[0].localeCompare(b[0]));
-  const newCity = h("input", { class: "input", placeholder: "City name", style: { maxWidth: "220px", height: "34px" } });
+  const newCity = h("input", { class: "input", placeholder: "City name", "aria-label": "City name", style: { maxWidth: "220px", height: "34px" } });
   const newTier = h("select", { class: "input", style: { maxWidth: "140px", height: "34px" } }, e.tiers.map((t) => h("option", { value: t }, tierLabel(t))));
   page.append(h("div", { class: "card" }, h("div", { class: "card-h" }, h("h2", {}, "City classification"), src("cities"), h("span", { class: "small muted" }, `${cities.length} cities`)),
     h("div", { class: "card-b stack" },
       h("div", { class: "chips" }, cities.map(([c, t]) => h("span", { class: "chip static" }, h("b", {}, c.replace(/\b\w/g, (m) => m.toUpperCase())), h("span", { class: "muted" }, tierLabel(t)),
-        h("button", { class: "btn ghost icon", style: { width: "20px", height: "20px" }, "aria-label": `Remove ${c}`, onclick: () => put({ cities: { ...(p.overrides.cities || {}), [c]: "remove" } }, `${c} removed`) }, svg("x"))))),
+        h("button", { class: "btn ghost icon chip-x", "aria-label": `Remove ${c}`, onclick: () => put({ cities: { ...(p.overrides.cities || {}), [c]: "remove" } }, `${c} removed`) }, svg("x"))))),
       h("div", { class: "row wrap" }, newCity, newTier, h("button", { class: "btn", onclick: () => {
         if (!newCity.value.trim()) return;
         put({ cities: { ...(p.overrides.cities || {}), [newCity.value.trim().toLowerCase()]: newTier.value } }, "City added");
@@ -577,8 +576,8 @@ async function employees(page) {
   const [users, params, requests] = await Promise.all([api.get("/api/admin/users"), api.get("/api/admin/parameters"),
     api.get("/api/admin/access-requests").catch(() => [])]);
   const grades = params.effective.grades, cities = Object.keys(params.effective.cities);
-  const q = h("input", { class: "input", type: "search", placeholder: "Search name, email, code", style: { maxWidth: "280px" }, oninput: () => drawRows() });
-  const fileInput = h("input", { type: "file", class: "sr-only", accept: ".csv,.xlsx", onchange: (e) => importFile(e.target.files[0]) });
+  const q = h("input", { class: "input", type: "search", placeholder: "Search name, email, code", "aria-label": "Search employees", style: { maxWidth: "280px" }, oninput: () => drawRows() });
+  const fileInput = h("input", { type: "file", class: "sr-only", "aria-label": "Import employees from a CSV or Excel file", accept: ".csv,.xlsx", onchange: (e) => importFile(e.target.files[0]) });
   const tbody = h("tbody");
   page.append(header("Employees", "Each employee's grade and city decide which limits apply to them. Invite people one by one or import your HR roster.",
     h("button", { class: "btn", onclick: () => fileInput.click() }, svg("upload"), "Import CSV / Excel"), fileInput,
@@ -1121,7 +1120,7 @@ function story(r) {
     if (d.warnings?.length) lines.push(`Warnings HR saw: ${d.warnings.map((w) => REASONS[w]?.[0] || w).join(", ")}.`);
   } else if (r.action === "claim.priority") lines.push(`Set to ${d.priority}.`);
   else if (r.action === "claim.allowance") lines.push(`${d.team}, ${d.month}: ${rupee(d.amount_inr)}${d.was_inr === null ? "" : `, was ${rupee(d.was_inr)}`}.`);
-  else if (kind === "leave" && d.from) lines.push(`${d.employee ? `${d.employee}, ` : ""}${d.kind ? `${d.kind} leave, ` : ""}${dayOf(d.from)}${d.to === d.from ? "" : ` to ${dayOf(d.to)}`}${d.days ? `, ${d.days} working day${d.days === 1 ? "" : "s"}` : ""}.`);
+  else if (kind === "leave" && d.from) lines.push(`${d.employee ? `${d.employee}, ` : ""}${d.kind ? `${d.employee ? d.kind : fieldName(d.kind)} leave, ` : ""}${dayOf(d.from)}${d.to === d.from ? "" : ` to ${dayOf(d.to)}`}${d.days ? `, ${d.days} working day${d.days === 1 ? "" : "s"}` : ""}.`);
   else if (d.was) {
     if (who) lines.push(`${who}.`);
     for (const k of Object.keys(d.was)) if (said(d.was[k]) !== said(d[k])) lines.push(`${fieldName(k)}: ${said(d.was[k])}, changed to ${said(d[k])}.`);

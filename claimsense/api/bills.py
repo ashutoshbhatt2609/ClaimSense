@@ -103,7 +103,7 @@ def submit(request: Request, spent_on: Annotated[date, Form()], amount: Annotate
         if not declaration:
             raise HTTPException(422, "Attach the receipt, or say how it was lost")
         if amount > Decimal(str(st.declaration_max_inr)):
-            raise HTTPException(422, f"Without a receipt you can claim up to INR {st.declaration_max_inr:g}")
+            raise HTTPException(422, f"Without a receipt you can claim up to ₹{claims.inr(st.declaration_max_inr)}")
         s.execute(select(User.id).where(User.id == user.id).with_for_update())      # two at once cannot both be the last
         if claims.declarations_used(s, user.id) >= st.declarations_per_quarter:
             raise HTTPException(409, f"You have used your {st.declarations_per_quarter} lost-receipt claims for this quarter")

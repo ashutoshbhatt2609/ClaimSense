@@ -12,6 +12,7 @@ from decimal import Decimal
 from sqlalchemy import func, select
 
 from . import guard
+from .assistant.rules import inr
 from .db import utcnow
 from .models import ExpenseBill
 
@@ -41,7 +42,7 @@ def check_limit(groups: list[dict], grade: str | None, category: str, city: str,
     level = "ok" if amount <= total else "over"
     stay = f" x {nights} nights" if nights > 1 else ""
     return {"level": level, "limit": float(total), "spare": float(total - amount),
-            "text": f"{'Within' if level == 'ok' else 'Above'} nightly cap: INR {float(nightly):g}{stay} "
+            "text": f"{'Within' if level == 'ok' else 'Above'} nightly cap: ₹{inr(nightly)}{stay} "
                     f"({limits[0]['clause']}, {city}, {grade})"}
 
 

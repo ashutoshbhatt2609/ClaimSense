@@ -187,15 +187,16 @@ function addBot(r, { typeOut = false } = {}) {
   if (typeOut) typeInto(bubble, r.answer, meta);
 }
 
-// Reveal a verified answer a few words at a time (about a second at most); instant for reduced-motion users.
+// Reveal a verified answer a few words at a time. It runs on the clock, so a slow phone or a tab in the background
+// still shows the whole answer within TYPE_MS; instant for reduced-motion users.
+const TYPE_MS = 600;
 function typeInto(el, text, meta) {
   const words = String(text || "").split(/(\s+)/);
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches || words.length < 6) { el.textContent = text; return; }
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches || document.hidden || words.length < 6) { el.textContent = text; return; }
   meta.style.visibility = "hidden";
-  const step = Math.max(1, Math.ceil(words.length / 40));      // at most ~40 frames
-  let i = 0;
+  const start = performance.now();
   const tick = () => {
-    i = Math.min(words.length, i + step);
+    const i = Math.min(words.length, Math.ceil(words.length * (performance.now() - start + 25) / TYPE_MS));
     el.textContent = words.slice(0, i).join("");
     log.scrollTop = log.scrollHeight;
     if (i < words.length) setTimeout(tick, 25);
@@ -242,7 +243,8 @@ async function askStreaming(q, onStage, onClause) {
 }
 
 async function showClause(id) {
-  const c = await api.get(`/api/clauses/${encodeURIComponent(id)}`);
+  let c;
+  try { c = await api.get(`/api/clauses/${encodeURIComponent(id)}`); } catch (e) { return toast(e.message, "bad"); }
   modal({ title: `${c.id} · ${c.title}`, wide: true, body: [
     h("div", { class: "row wrap" }, h("span", { class: "badge brand" }, c.document || c.policy),
       h("span", { class: "badge" }, `Grades ${c.grades}`), h("span", { class: "badge" }, c.tiers.join(", ")),

@@ -157,3 +157,22 @@
 .receipt-view > p { margin: 18px; }
 .receipt-view img { display: block; width: auto; max-width: 100%; height: auto; margin: 0 auto; }
 .receipt-view iframe { display: block; width: 100%; height: min(66vh, 900px); border: 0; }
+
+/* Small finishing: dropdown arrows keep clear of the edge, small status words sit on the same line as their row,
+   and the cross on a city is easy to hit with a thumb. */
+select.input, select.input:focus { -webkit-appearance: none; appearance: none; padding-right: 36px; text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%238a8f99' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 12px center; }
+.badge { align-items: baseline; }
+.badge::before { position: relative; top: -.2em; flex: none; }
+.badge svg { align-self: center; }
+.btn.chip-x { width: 20px; height: 20px; position: relative; }
+.btn.chip-x::after { content: ""; position: absolute; inset: -8px; }
+
+@media (max-width: 640px) {
+  .kpis > :last-child:nth-child(odd):not(:first-child) { grid-column: 1 / -1; }          /* no card alone beside a gap */
+  .table.docs :is(th, td):is(:nth-child(4), :nth-child(5)) { display: none; }   /* shown on wider screens */
+  .table.docs :is(th, td) { padding-left: 8px; padding-right: 8px; }
+  .table.docs :is(th, td):first-child { padding-left: 18px; overflow-wrap: anywhere; }
+  .table.docs td.r:last-child { box-shadow: none; padding-right: 14px; }
+}

@@ -65,7 +65,7 @@ def on_topic(question: str, clause, params) -> bool:
     return bool(words) and all(w in have for w in words)
 
 
-def _inr(x: float) -> str:
+def inr(x: float) -> str:
     """Indian digit grouping: 3500 → 3,500; 150000 → 1,50,000."""
     whole, frac = f"{x:.2f}".split(".")
     head, tail = whole[:-3], whole[-3:]
@@ -108,5 +108,5 @@ def answer(question: str, hits, limits: list[dict], grade: str | None, tier: str
     lim = rows[0]
     who = f"grade {grade}" + (f" in {params.tier_label(tier)} cities" if lim["tier"] else "")
     per = f" per {lim['unit']}" if lim["unit"] else ""
-    text = f"For {who}, the limit is ₹{_inr(lim['amount'])}{per}. The policy says: \"{lim['text'].strip()}\""
+    text = f"For {who}, the limit is ₹{inr(lim['amount'])}{per}. The policy says: \"{lim['text'].strip()}\""
     return text, clause.id, f"rules: limit read from {clause.id}, no model call"

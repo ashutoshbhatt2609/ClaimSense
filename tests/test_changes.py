@@ -31,8 +31,8 @@ def test_word_diff_rebuilds_both_texts():
 
 def test_brief_shows_the_first_change_with_a_few_words_around_it():
     old, new = "The cap for hotels is INR 3500 per night in all cities.", "The cap for hotels is INR 4200 per night in all cities."
-    assert changes.brief(changes.word_diff(old, new)) == {"now": "for hotels is INR 4200 per night in all",
-                                                          "old": "for hotels is INR 3500 per night in all"}
+    assert changes.brief(changes.word_diff(old, new)) == {"now": "The cap for hotels is INR 4200 per night in all cities.",
+                                                          "old": "The cap for hotels is INR 3500 per night in all cities."}
     assert changes.brief([]) == {"now": "", "old": ""}
     assert changes.brief(changes.word_diff("Keep the bill.", "Keep the bill. Send it by Friday now, please."))["old"] == ""
 
@@ -131,3 +131,13 @@ def test_hr_then_employees_see_the_change(app, admin_api, employee_api):
     assert live.id in svc.kb.current().updates
     with svc.db.session() as s:
         assert s.scalars(select(AuditLog).where(AuditLog.action == "kb.publish").order_by(AuditLog.id.desc())).first().detail["changed"] == [live.id]
+
+
+def test_brief_starts_at_the_sentence_and_marks_a_cut():
+    was = "This policy says how to claim. It covers every full-time employee of the company. Ask HR if unsure."
+    got = changes.brief(changes.word_diff(was, was.replace("full-time", "permanent")))
+    assert got == {"now": "It covers every permanent employee of the company.", "old": "It covers every full-time employee of the company."}
+    long = " ".join(f"w{i}" for i in range(20))
+    assert changes.brief(changes.word_diff(f"{long} old {long}", f"{long} new {long}"))["now"] == "… w14 w15 w16 w17 w18 w19 new w0 w1 w2 w3 w4 w5 …"
+    two = changes.word_diff("Your manager must approve every single claim that is over the 500 limit.", "HR must approve every single claim that is over the 900 limit.")
+    assert changes.brief(two)["now"] == "HR must approve every single claim that is over the …"

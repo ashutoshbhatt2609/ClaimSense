@@ -3,7 +3,7 @@ import pytest
 
 from sqlalchemy import select
 
-from claimsense.assistant.rules import _inr, is_lookup, only_changes_city, without_city
+from claimsense.assistant.rules import inr, is_lookup, only_changes_city, without_city
 from claimsense.config import Levers
 from claimsense.models import ClauseRow
 
@@ -28,7 +28,7 @@ def test_questions_that_need_reasoning_are_not(q):
 
 
 def test_indian_digit_grouping():
-    assert [_inr(3500), _inr(150000), _inr(800), _inr(1234.5)] == ["3,500", "1,50,000", "800", "1,234.50"]
+    assert [inr(3500), inr(150000), inr(800), inr(1234.5)] == ["3,500", "1,50,000", "800", "1,234.50"]
 
 
 def test_hotel_limit_answered_without_a_model_call(svc):

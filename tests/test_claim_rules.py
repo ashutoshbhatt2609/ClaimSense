@@ -1,11 +1,13 @@
 """Hotel nights, the 30-day deadline, lost receipts, HR as the only approver, the tracker and HR's attention list."""
 import json
 from datetime import date, timedelta
+from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from claimsense import claims
 from claimsense.models import ExpenseBill, Turn
 
 from .conftest import ADMIN, EMPLOYEE_PASSWORD, Api
@@ -192,3 +194,8 @@ def test_allowance_change_keeps_the_old_value(org):
         assert org["hr"].put("/api/bills/budget?month=2026-12", json={"team": "Log team", "amount": amount}).status_code == 200
     d = org["hr"].get("/api/admin/audit").json()[0]["detail"]
     assert (d["was_inr"], d["amount_inr"]) == (1000, 2500)
+
+
+def test_the_limit_is_written_in_rupees_with_indian_grouping():
+    groups = [{"category": "hotel", "items": [{"eligible": True, "unit": "night", "amount": 4000, "clause": "B4.3"}]}]
+    assert claims.check_limit(groups, "B2", "hotel", "Pune", Decimal("4800"), 1)["text"] == "Above nightly cap: ₹4,000 (B4.3, Pune, B2)"

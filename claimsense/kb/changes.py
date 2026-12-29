@@ -13,6 +13,7 @@ from functools import lru_cache
 from ..db import utcnow
 
 FRESH_DAYS = 30
+AROUND = 12                     # words of the same sentence shown on each side of a change
 FIELDS = (("grades", "Grades"), ("tiers", "City tiers"), ("claims", "Category"), ("supersedes", "Replaces"),
           ("effective_from", "Effective date"))
 
@@ -50,14 +51,35 @@ def with_diff(change: dict | None, body: str) -> dict | None:
     return {k: v for k, v in change.items() if k != "was"} | {"diff": word_diff(was, body) if was is not None else []}
 
 
+def _ends(word: str) -> bool:
+    return word.rstrip("\"')”’").endswith((".", "!", "?")) and not re.fullmatch(r"(?i)(rs|no|dr|mr|ms|e\.g|i\.e)\.", word)
+
+
+def _tail(words: list[str]) -> str:
+    """The start of the sentence that these words lead into."""
+    start = next((k + 1 for k in range(len(words) - 1, -1, -1) if _ends(words[k])), 0)
+    return " ".join(words[start:] if len(words) - start <= AROUND else ["…", *words[-AROUND // 2:]])
+
+
+def _head(words: list[str]) -> str:
+    """The rest of the sentence that these words finish."""
+    end = next((k + 1 for k, w in enumerate(words) if _ends(w)), len(words))
+    return " ".join(words[:end] if end <= AROUND else [*words[:AROUND // 2], "…"])
+
+
 def brief(diff: list[dict]) -> dict:
-    """The first change alone, with a few words around it: {"now", "old"} for a list that has no room for the clause."""
+    """The first change alone, inside its own sentence: {"now", "old"} for a list that has no room for the clause. Only a
+    long sentence is cut, and then it shows where."""
     i = next((i for i, p in enumerate(diff) if p["is"] != "same"), None)
     if i is None:
         return {"now": "", "old": ""}
     j = next((j for j in range(i, len(diff)) if diff[j]["is"] == "same"), len(diff))
-    before = " ".join(diff[i - 1]["text"].split()[-4:]) if i else ""
-    after = " ".join(diff[j]["text"].split()[:4]) if j < len(diff) else ""
+    before = _tail(diff[i - 1]["text"].split()) if i else ""
+    after = _head(diff[j]["text"].split()) if j < len(diff) else ""
+    if after and j < len(diff) - 1 and not after.endswith("…") and not _ends(after.split()[-1]):
+        after += " …"                                                              # the sentence goes on into another change
+    if all(p["text"].rstrip().endswith((".", "!", "?")) for p in diff[i:j]):       # whole sentences changed
+        after = ""
 
     def side(kind: str) -> str:
         words = " ".join("".join(p["text"] for p in diff[i:j] if p["is"] == kind).split())
