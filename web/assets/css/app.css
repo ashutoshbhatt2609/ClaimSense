@@ -92,7 +92,7 @@ textarea.input { height: auto; padding: 10px 14px; resize: vertical; }
 .badge.bad { background: var(--bad-soft); color: var(--bad); }
 .badge.info { background: var(--info-soft); color: var(--info); }
 .badge.brand { background: var(--brand-soft); color: var(--brand-2); }
-.badge.accent { background: var(--accent); color: var(--accent-ink); }
+.badge.accent { padding: 0; background: none; color: var(--ink-2); }
 .badge.dark { background: var(--ink); color: #fff; }
 .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .85; }
 .badge.plain::before { display: none; }
@@ -480,7 +480,7 @@ pre.json { margin: 0; font-family: var(--mono); font-size: 11.5px; white-space: 
 .views .n:empty { display: none; }
 .pill-count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 99px; background: var(--brand);
   color: #fff; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; flex: none; }
-.seg button.on .pill-count { background: var(--accent); color: var(--accent-ink); }
+.seg .pill-count { min-width: 0; padding: 0; background: none; color: inherit; }
 .nav a .pill-count { margin-left: auto; }
 .view.news { min-height: 0; overflow-y: auto; padding: 0 2px; }
 .news-in { width: 100%; max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; padding: 6px 0 28px; }
