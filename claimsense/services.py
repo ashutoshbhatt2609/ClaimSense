@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 
-from . import analytics, audit, holidays
+from . import analytics, audit, demo, holidays
 from .assistant import bill_check
 from .assistant.llm import get_llm
 from .assistant.prewarm import Prewarmer
@@ -76,6 +76,7 @@ class Services:
         self.kb.budget = self.budget
         self.assistant = Assistant(s, self.kb, self.ledger, self.llm, self.kv)
         self.assistant.budget, self.assistant.rollout = self.budget, self.rollout
+        self.tokens = self.assistant.tokens
         self.prewarm = Prewarmer(s, self.assistant, self.db)
         self.redactor = Redactor(self._directory_names, s.pii_ner)
         self.jobs = JobQueue(s, self.db)
@@ -108,6 +109,7 @@ class Services:
             log.warning("Production advice: %s", advice)
         try:
             self._bootstrap_admin()
+            self._extra_admins()
             self._seed_demo_employees()
             with self.db.session() as s:
                 seed_channels(s)
@@ -127,6 +129,11 @@ class Services:
             log.info("Put back %d saved answers", restored)
         self.housekeeping()
         self.festival_wishes()
+        if self.settings.demo_data:
+            try:
+                demo.fill(self)
+            except Exception:  # noqa: BLE001  (sample data must never stop the site from starting)
+                log.exception("Sample data was not added")
         threading.Thread(target=self._housekeeping_loop, name="housekeeping", daemon=True).start()
         self.jobs.start()
 
@@ -198,6 +205,22 @@ class Services:
             s.flush()
             audit.record(s, "user.bootstrap_admin", None, f"user:{user.id}", {"email": user.email})
             log.info("Created admin account %s", user.email)
+
+    def _extra_admins(self) -> None:
+        """Give the accounts in EXTRA_ADMIN_EMAILS the HR admin role, creating an account where there is none."""
+        emails = {e.strip().lower() for e in self.settings.extra_admin_emails.split(",") if "@" in e}
+        with self.db.session() as s:
+            for email in sorted(emails):
+                user = s.scalars(select(User).where(User.email == email)).first()
+                if user is not None and user.role == "admin" and user.is_active:
+                    continue
+                if user is None:
+                    user = User(email=email, name=email.split("@")[0].replace(".", " ").title(), role="admin")
+                    s.add(user)
+                user.role, user.is_active = "admin", True
+                s.flush()
+                audit.record(s, "user.extra_admin", None, f"user:{user.id}", {"email": email})
+                log.info("HR admin rights given to %s", email)
 
     def _seed_demo_employees(self) -> None:
         if not self.settings.demo_password or self.settings.is_production:

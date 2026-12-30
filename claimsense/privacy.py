@@ -5,7 +5,7 @@
   per conversation are unaffected.
 * Access: an employee can download everything ClaimSense holds about them as one JSON file.
 * Erasure: an employee can delete their whole chat history in one step; their cost-log rows are anonymised the
-  same way. The audit log keeps only the fact that it happened (no content).
+  same way. Only the number of tokens used that day stays, for the daily limit. The audit log keeps only the fact that it happened (no content).
 
 * Review queue: an item goes with its chat. Once HR has turned one into a test case, only the masked question and the
   expected answer stay, with no link to the chat or the person.
@@ -20,8 +20,10 @@ from datetime import timedelta
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
+from . import tokens
 from .db import utcnow
-from .models import ChannelMessage, Conversation, ConversationState, LeaveRequest, Message, ReviewItem, Turn, User
+from .models import (ChannelMessage, ConfigEntry, Conversation, ConversationState, LeaveRequest, Message, PerfCheck, PerfGoal, PerfNote,
+                     Promotion, ReviewItem, Turn, User)
 
 
 def _delete_conversations(s: Session, conv_ids: list[str]) -> int:
@@ -52,6 +54,8 @@ def apply_retention(s: Session, days: int) -> dict:
     deleted = _delete_conversations(s, ids)
     s.execute(delete(ConversationState).where(ConversationState.updated_at < cutoff))
     anon = _anonymise_turns(s, Turn.ts < cutoff, Turn.run == "live")
+    s.execute(delete(ConfigEntry).where(ConfigEntry.key.startswith(tokens.ERASED, autoescape=True),
+                                        ConfigEntry.updated_at < utcnow() - timedelta(days=2)))
     return {"conversations_deleted": deleted, "turns_anonymised": anon}
 
 
@@ -84,12 +88,43 @@ def export_user(s: Session, user: User, retention_days: int) -> dict:
                             "status": r.status, "decided_by": r.reviewer, "hr_note": r.decision_note,
                             "requested_at": iso(r.requested_at)}
                            for r in s.scalars(select(LeaveRequest).where(LeaveRequest.user_id == user.id).order_by(LeaveRequest.id))],
+        "performance": _performance(s, user, iso),
         "cost_log_rows_linked_to_you": turns,
+    }
+
+
+def _performance(s: Session, user: User, iso) -> dict:
+    """Every stored row about this person's work. Scores are not here because they are never stored: they are worked
+    out from these rows each time a page is opened."""
+    mine = lambda model: s.scalars(select(model).where(model.user_id == user.id).order_by(model.id))   # noqa: E731
+    names = dict(s.execute(select(User.id, User.name)).all())
+    notes = [(n, {"text": n.text, "at": iso(n.created_at)}) for n in mine(PerfNote)]
+    by = lambda n: names.get(n.author_id, "Former employee")   # noqa: E731
+    return {
+        "goals": [{"title": g.title, "detail": g.detail, "target": g.target, "actual": g.actual, "unit": g.unit,
+                   "weight": g.weight, "due_on": g.due_on, "your_confidence": g.confidence, "status": g.status,
+                   "sent_on": g.sent_on, "sent_at": iso(g.sent_at), "decided_by": g.decided_by, "hr_note": g.note,
+                   "reviewed_at": iso(g.reviewed_at), "reviews_answered_at_and_hours": g.reviews,
+                   "created_at": iso(g.created_at)} for g in mine(PerfGoal)],
+        "checks": [{"what": c.what, "goal_id": c.goal_id, "items": c.items, "errors": c.errors, "checked_by": c.checked_by,
+                    "checked_on": c.checked_on, "note": c.note, "your_question": c.question,
+                    "questioned_at": iso(c.questioned_at), "answer": c.answer, "answered_by": c.answered_by,
+                    "answered_at": iso(c.answered_at), "void": c.void, "created_at": iso(c.created_at)} for c in mine(PerfCheck)],
+        "checkins": [{**out, "blocked": n.blocked} for n, out in notes if n.kind == "checkin"],
+        "thanks_received": [{"from": by(n), **out} for n, out in notes if n.kind == "thanks"],
+        "thanks_given": [{"to": names.get(n.user_id), "text": n.text, "at": iso(n.created_at)} for n in s.scalars(
+            select(PerfNote).where(PerfNote.author_id == user.id, PerfNote.kind == "thanks").order_by(PerfNote.id))],
+        "messages": [{"from": by(n), **out} for n, out in notes if n.kind == "message"],
+        "page_opened_by_hr": [{"by": by(n), "at": iso(n.created_at)} for n, _ in notes if n.kind == "view"],
+        "promotions": [{"from_grade": p.from_grade, "to_grade": p.to_grade, "note": p.note, "requested_by": p.requested_by,
+                        "status": p.status, "decided_by": p.decided_by, "decided_at": iso(p.decided_at),
+                        "hr_note": p.decision_note, "created_at": iso(p.created_at)} for p in mine(Promotion)],
     }
 
 
 def erase_history(s: Session, user: User) -> dict:
     """Delete all of this person's chats and anonymise their cost-log rows. Their account and posts are untouched."""
     ids = list(s.scalars(select(Conversation.id).where(Conversation.user_id == user.id)))
+    tokens.keep_count(s, user.id)
     return {"conversations_deleted": _delete_conversations(s, ids),
             "turns_anonymised": _anonymise_turns(s, Turn.user_id == user.id)}

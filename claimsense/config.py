@@ -71,6 +71,11 @@ class Settings:
 
     # ---- Accounts ----
     admin_email: str = field(default_factory=lambda: _env("ADMIN_EMAIL", ""))
+    # More HR admins, comma-separated. Each gets the same rights as the first one and signs in with Google (or with
+    # an invite from another admin). Set it empty to have none.
+    extra_admin_emails: str = field(default_factory=lambda: _env("EXTRA_ADMIN_EMAILS", "gavinashreddy59@gmail.com"))
+    # Sample employees, claims, leave, tasks and notices, added once so no page is empty (demo.py). 0 = off.
+    demo_data: bool = field(default_factory=lambda: _b("DEMO_DATA", True))
     admin_password: str = field(default_factory=lambda: _env("ADMIN_PASSWORD", ""))
     admin_name: str = field(default_factory=lambda: _env("ADMIN_NAME", "HR Administrator"))
     demo_password: str = field(default_factory=lambda: _env("DEMO_EMPLOYEE_PASSWORD", ""))  # seeds demo employees if set
@@ -92,6 +97,11 @@ class Settings:
     # only from the cache, the limits table or a quoted clause, until the next month (claimsense/budget.py).
     company_chat_per_minute: int = field(default_factory=lambda: int(_f("COMPANY_CHAT_PER_MINUTE", 0)))
     monthly_ai_budget_inr: float = field(default_factory=lambda: _f("MONTHLY_AI_BUDGET_INR", 0))
+    # Tokens a day, from midnight in India (0 = no limit): at the limit no model is called (claimsense/tokens.py).
+    tokens_per_person_per_day: int = field(default_factory=lambda: int(_f("TOKENS_PER_PERSON_PER_DAY", 20000)))
+    tokens_per_company_per_day: int = field(default_factory=lambda: int(_f("TOKENS_PER_COMPANY_PER_DAY", 0)))
+    # The longest prompt a chat question may send (0 = no cap); see prompts.fit.
+    prompt_max_tokens: int = field(default_factory=lambda: int(_f("PROMPT_MAX_TOKENS", 1500)))
 
     # ---- Providers (every one has a local fallback, so the app runs with no external services) ----
     llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "mock"))        # mock | claude | gemini | vertex | selfhosted
@@ -322,6 +332,8 @@ class Settings:
                 out.append(f"{name} is required when {because}")
 
         out: list[str] = []
+        if 0 < self.prompt_max_tokens < 700:
+            out.append("PROMPT_MAX_TOKENS must be at least 700 (or 0 for no cap): the instructions and a long question need that")
         one_of("TENANCY", self.tenancy, ("single", "multi"))
         one_of("LLM_PROVIDER", self.llm_provider, ("mock", "claude", "gemini", "vertex", "selfhosted"))
         one_of("FILE_STORAGE", self.file_storage, ("db", "disk", "s3", "gcs"))

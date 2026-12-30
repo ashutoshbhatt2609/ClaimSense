@@ -53,6 +53,7 @@ class UserIn(BaseModel):
     city: str | None = Field(None, max_length=80)
     department: str | None = Field(None, max_length=80)
     employee_code: str | None = Field(None, max_length=40)
+    shift: str | None = Field(None, pattern="^(day|night)$")
 
     _v_email = field_validator("email")(_email)
 
@@ -64,6 +65,7 @@ class UserPatch(BaseModel):
     city: str | None = Field(None, max_length=80)
     department: str | None = Field(None, max_length=80)
     employee_code: str | None = Field(None, max_length=40)
+    shift: str | None = Field(None, pattern="^(day|night)$")
     is_active: bool | None = None
 
 

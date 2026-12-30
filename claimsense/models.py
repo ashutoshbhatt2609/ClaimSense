@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base, utcnow
@@ -24,6 +24,7 @@ class User(Base):
     department: Mapped[str | None] = mapped_column(String(80), nullable=True)
     grade: Mapped[str | None] = mapped_column(String(16), nullable=True)
     city: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    shift: Mapped[str | None] = mapped_column(String(8), nullable=True)                      # day | night
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     google_sub: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)   # linked Google account
     sso_sub: Mapped[str | None] = mapped_column(String(300), nullable=True, unique=True)     # "<issuer>|<subject>" (company SSO)
@@ -481,3 +482,129 @@ class TeamAllowance(Base):
     month: Mapped[str] = mapped_column(String(7), primary_key=True)
     team: Mapped[str] = mapped_column(String(80), primary_key=True)
     paise: Mapped[int] = mapped_column(Integer)
+
+
+# ================================================================== performance
+class PerfGoal(Base):
+    """One agreed piece of work: a number to reach by a date. Only HR agrees it and confirms it (performance.py)."""
+    __tablename__ = "perf_goals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    detail: Mapped[str] = mapped_column(Text, default="")
+    unit: Mapped[str] = mapped_column(String(40), default="")
+    target: Mapped[float] = mapped_column(Float)
+    actual: Mapped[float] = mapped_column(Float, default=0.0)
+    weight: Mapped[int] = mapped_column(Integer, default=1)                  # 1 to 5
+    due_on: Mapped[str] = mapped_column(String(10))                          # as agreed; leave moves it when it is read
+    confidence: Mapped[int | None] = mapped_column(Integer)                  # the employee's own chance of being on time
+    status: Mapped[str] = mapped_column(String(12), default="proposed", index=True)   # proposed | open | sent | done | declined | dropped
+    note: Mapped[str | None] = mapped_column(Text)                           # HR's reason, shown to the employee
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    sent_on: Mapped[str | None] = mapped_column(String(10))                  # India's date
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime)
+    decided_by: Mapped[str | None] = mapped_column(String(254))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)   # last time HR confirmed or returned it
+    reviews: Mapped[list] = mapped_column(JSON, default=list)                # hours each of those took: [[answered at, hours]]
+
+
+class PerfCheck(Base):
+    """A sample of finished work that a person in HR looked at: how many items, and how many had an error."""
+    __tablename__ = "perf_checks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    goal_id: Mapped[int | None] = mapped_column(ForeignKey("perf_goals.id", ondelete="SET NULL"))
+    what: Mapped[str] = mapped_column(String(200))
+    items: Mapped[int] = mapped_column(Integer)
+    errors: Mapped[int] = mapped_column(Integer)
+    checked_by: Mapped[str] = mapped_column(String(254))
+    checked_on: Mapped[str] = mapped_column(String(10), index=True)
+    note: Mapped[str | None] = mapped_column(Text)
+    question: Mapped[str | None] = mapped_column(Text)                       # the employee disagrees: not counted until answered
+    questioned_at: Mapped[datetime | None] = mapped_column(DateTime)
+    answer: Mapped[str | None] = mapped_column(Text)
+    answered_by: Mapped[str | None] = mapped_column(String(254))
+    answered_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    void: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class PerfNote(Base):
+    """Something written on a person's performance page, or the fact that HR opened it. `user_id` is whose page."""
+    __tablename__ = "perf_notes"
+    __table_args__ = (Index("ix_perf_notes_kind_user", "kind", "user_id", "id"),
+                      Index("unique_perf_view_per_day", "user_id", "author_id", "day", unique=True))
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    kind: Mapped[str] = mapped_column(String(12))                            # checkin | thanks | message | view
+    text: Mapped[str] = mapped_column(Text, default="")
+    blocked: Mapped[str | None] = mapped_column(Text)                        # check-ins only: what is in the way
+    day: Mapped[str | None] = mapped_column(String(10))                      # views only, so each is kept once a day
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Promotion(Base):
+    """A request for the next grade. Only a person in HR approves it, and that changes the grade on the account."""
+    __tablename__ = "promotions"
+    __table_args__ = (Index("one_open_promotion", "user_id", unique=True, sqlite_where=text("status = 'open'"),
+                            postgresql_where=text("status = 'open'")),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    from_grade: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    to_grade: Mapped[str] = mapped_column(String(16))
+    note: Mapped[str] = mapped_column(Text)
+    requested_by: Mapped[str] = mapped_column(String(254))
+    by_employee: Mapped[bool] = mapped_column(Boolean, default=True)
+    status: Mapped[str] = mapped_column(String(12), default="open")          # open | approved | rejected
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    decided_by: Mapped[str | None] = mapped_column(String(254))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    decision_note: Mapped[str | None] = mapped_column(Text)                  # HR's reason, shown to the employee
+
+
+# ================================================================== projects and tasks
+class Project(Base):
+    """A piece of work with members and one leader. Only HR creates it and names the leader (api/projects.py)."""
+    __tablename__ = "projects"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    detail: Mapped[str] = mapped_column(Text, default="")
+    due_on: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    status: Mapped[str] = mapped_column(String(8), default="active", index=True)        # active | closed
+    leader_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    target_title: Mapped[str | None] = mapped_column(String(200), nullable=True)        # what the project must reach
+    target: Mapped[float | None] = mapped_column(Float, nullable=True)
+    target_unit: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    reached: Mapped[float | None] = mapped_column(Float, nullable=True)                 # kept up to date by the leader or HR
+    created_by: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ProjectMember(Base):
+    __tablename__ = "project_members"
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+
+class ProjectTask(Base):
+    """One task for one person, with the day and time it is due. The leader of the project, or HR, reviews it."""
+    __tablename__ = "project_tasks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    detail: Mapped[str] = mapped_column(Text, default="")
+    due_on: Mapped[str] = mapped_column(String(10))                          # India's date
+    due_time: Mapped[str] = mapped_column(String(5))                         # India's time, HH:MM
+    due_at: Mapped[datetime] = mapped_column(DateTime, index=True)           # the same moment in UTC
+    status: Mapped[str] = mapped_column(String(10), default="assigned", index=True)   # assigned | started | done | reviewed | cancelled
+    assigned_by: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    done_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    marks: Mapped[dict | None] = mapped_column(JSON, nullable=True)          # {criterion: strong | fine | weak}
+    review_note: Mapped[str | None] = mapped_column(Text, nullable=True)     # the reviewer's words, shown to the person
+    reviewed_by: Mapped[str | None] = mapped_column(String(254), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

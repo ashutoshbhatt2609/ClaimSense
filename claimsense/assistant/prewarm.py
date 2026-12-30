@@ -25,7 +25,7 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
-from .. import audit
+from .. import audit, tokens
 from ..config import Levers
 
 log = logging.getLogger("claimsense.prewarm")
@@ -134,6 +134,8 @@ class Prewarmer:
                         stats["stopped"] = f"reached PREWARM_MAX_CALLS ({self.s.prewarm_max_calls})"
                     elif self.assistant.budget is not None and not self.assistant.budget.allows_model():
                         stats["stopped"] = "monthly AI budget used"
+                    elif self.assistant.tokens.company_used_up():
+                        stats["stopped"] = tokens.COMPANY
                     elif not self._quota_has_room():
                         stats["stopped"] = "shutting down" if self._stop.is_set() else "the model quota is used up"
                     if stats["stopped"]:

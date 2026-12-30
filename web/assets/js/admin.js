@@ -7,6 +7,9 @@ import {
 import { announcementCard, countPill, mountCommunity, watchSummary } from "./community.js";
 import { mountNewsletter } from "./newsletter.js";
 import { mountLeaveAdmin } from "./leave.js";
+import { mountPerformanceAdmin } from "./performance.js";
+import { mountProjectsAdmin } from "./projects.js";
+import { mountTokenLimits } from "./tokens.js";
 
 const S = { user: null, kb: null, timer: null, routeToken: 0, cleanup: null, summary: null };
 const root = $("#page");
@@ -14,7 +17,7 @@ const root = $("#page");
 const ROUTES = [
   ["overview", "Overview", "home"], ["documents", "Policy documents", "doc"], ["parameters", "Policy parameters", "sliders"],
   ["employees", "Employees", "users"], ["announcements", "Announcements", "megaphone"], ["community", "Community", "hash"], ["newsletter", "Newsletter", "newspaper"],
-  ["claims", "Claims", "doc"], ["leave", "Leave requests", "calendar"], ["reviews", "Answer reviews", "thumbdown"],
+  ["claims", "Claims", "doc"], ["leave", "Leave requests", "calendar"], ["performance", "Performance", "chart"], ["projects", "Projects", "folder"], ["reviews", "Answer reviews", "thumbdown"],
   ["console", "Test console", "flask"], ["optimisation", "Cost optimisation", "gauge"], ["audit", "Audit log", "list"],
 ];
 const COMPONENT_LABELS = { llm: "LLM tokens", embedding: "Embeddings", vector_db: "Vector DB", rerank_cpu: "Retrieval + rerank",
@@ -63,7 +66,7 @@ function shell() {
 async function refreshRequestCount() {
   if (document.hidden) return;
   try {
-    const [c, r, lv] = await Promise.all(["/api/admin/access-requests/count", "/api/admin/reviews/count", "/api/leave/count"].map((u) => api.get(u)));
+    const [c, r, lv, pf] = await Promise.all(["/api/admin/access-requests/count", "/api/admin/reviews/count", "/api/leave/count", "/api/performance/count"].map((u) => api.get(u)));
     const link = $('#nav a[data-route="employees"]');
     link?.querySelector(".pill-count")?.remove();
     if (c.pending) link?.append(countPill(c.pending, "access requests waiting"));
@@ -73,6 +76,9 @@ async function refreshRequestCount() {
     const ll = $('#nav a[data-route="leave"]');
     ll?.querySelector(".pill-count")?.remove();
     if (lv.pending) ll?.append(countPill(lv.pending, "leave requests waiting"));
+    const pl = $('#nav a[data-route="performance"]');
+    pl?.querySelector(".pill-count")?.remove();
+    if (pf.waiting) pl?.append(countPill(pf.waiting, "performance items waiting"));
   } catch { /* the badge is optional */ }
 }
 
@@ -98,7 +104,7 @@ async function route() {
   document.querySelectorAll("#nav a[data-route]").forEach((a) => a.classList.toggle("active", a.dataset.route === id));
   const activeLink = document.querySelector("#nav a.active");
   if (activeLink && matchMedia("(max-width: 900px)").matches) activeLink.scrollIntoView({ block: "nearest", inline: "center" });
-  const fn = { claims: target => mountClaims(target, S.user), leave: target => mountLeaveAdmin(target, refreshRequestCount), overview, documents, parameters, employees, announcements: announcementsPage, community: communityPage, newsletter: (target) => { const box = h("div"); target.append(box); return mountNewsletter(box); }, reviews: reviewsPage,
+  const fn = { claims: target => mountClaims(target, S.user), leave: target => mountLeaveAdmin(target, refreshRequestCount), performance: target => mountPerformanceAdmin(target, refreshRequestCount), projects: target => mountProjectsAdmin(target), overview, documents, parameters, employees, announcements: announcementsPage, community: communityPage, newsletter: (target) => { const box = h("div"); target.append(box); return mountNewsletter(box); }, reviews: reviewsPage,
     console: consolePage, optimisation, audit }[id] || overview;
   const token = (S.routeToken = (S.routeToken || 0) + 1);
   clear(root).append(loader());
@@ -294,12 +300,12 @@ function spendChart(days) {
       h("div", { class: "xaxis" }, slots.map((d, i) => h("span", { title: new Date(d.date + "T00:00").toLocaleDateString("en-IN", { day: "numeric", month: "long" }) },
         i % 2 === 1 ? String(new Date(d.date + "T00:00").getDate()) : "")))));
 }
-// half-ring gauge, lime on slate
+// half-ring gauge, white on slate
 function gauge(frac, label) {
   const f = Math.max(0, Math.min(1, frac || 0)), r = 80, len = Math.PI * r;
   const el = h("div", { class: "gauge" });
   el.innerHTML = `<svg viewBox="0 0 200 110" aria-hidden="true"><path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="#1f2126" stroke-width="22" stroke-linecap="butt"/>` +
-    `<path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="#e6f23a" stroke-width="22" stroke-dasharray="${(f * len).toFixed(1)} ${len.toFixed(1)}"/></svg>`;
+    `<path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="#f1f2f4" stroke-width="22" stroke-dasharray="${(f * len).toFixed(1)} ${len.toFixed(1)}"/></svg>`;
   el.append(h("div", { class: "v" }, pct(f)), h("div", { class: "l" }, label));
   return el;
 }
@@ -619,17 +625,19 @@ async function employees(page) {
     const city = h("input", { class: "input", value: u?.city || "", list: "city-list" });
     const dept = h("input", { class: "input", value: u?.department || "" });
     const code = h("input", { class: "input", value: u?.employee_code || "" });
+    const shift = h("select", { class: "input" }, [["", "Not set"], ["day", "Day shift"], ["night", "Night shift"]].map(([v, l]) => h("option", { value: v, selected: (u?.shift || "") === v }, l)));
     const role = h("select", { class: "input" }, h("option", { value: "employee", selected: u?.role !== "admin" }, "Employee"), h("option", { value: "admin", selected: u?.role === "admin" }, "HR admin"));
     const err = h("div");
     const body = [h("div", { class: "grid-2" }, field("Full name", name), field("Work email", email)),
       h("div", { class: "grid-2" }, field("Grade", grade), field("Base city", city, "Decides the city tier")),
-      h("div", { class: "grid-2" }, field("Department", dept), field("Employee code", code)), field("Access", role), err];
+      h("div", { class: "grid-2" }, field("Department", dept), field("Employee code", code)),
+      h("div", { class: "grid-2" }, field("Shift", shift, "Used in the task report by shift"), field("Access", role)), err];
     const actions = [{ label: "Cancel", value: null }];
     if (u && u.id !== S.user.id) actions.unshift({ label: u.is_active ? "Deactivate" : "Reactivate", kind: u.is_active ? "danger" : "", onClick: async () => {
       try { await api.patch(`/api/admin/users/${u.id}`, { is_active: !u.is_active }); toast(u.is_active ? "Account deactivated and signed out" : "Account reactivated", "ok"); return true; }
       catch (e) { errorBox(err, e.message); return false; } } });
     actions.push({ label: u ? "Save" : "Create and get invite link", kind: "primary", submit: true, onClick: async () => {
-      const payload = { name: name.value, grade: grade.value || null, city: city.value || null, department: dept.value || null, employee_code: code.value || null, role: role.value };
+      const payload = { name: name.value, grade: grade.value || null, city: city.value || null, department: dept.value || null, employee_code: code.value || null, shift: shift.value || null, role: role.value };
       try {
         if (u) { await api.patch(`/api/admin/users/${u.id}`, payload); toast("Employee updated", "ok"); return true; }
         const r = await api.post("/api/admin/users", { ...payload, email: email.value });
@@ -847,6 +855,7 @@ async function optimisation(page) {
           : `${st.runtime.jobs.workers ? `${num(st.runtime.jobs.workers)} worker(s) per instance` : "separate worker service"} · ${num(st.runtime.jobs.queued)} waiting, ${num(st.runtime.jobs.running)} running, ${num(st.runtime.jobs.failed)} failed`,
       }).map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
       st.runtime.llm_provider === "mock" ? h("div", { class: "alert warn", style: { marginTop: "12px" } }, "Running on the offline mock model. Set LLM_PROVIDER=claude and ANTHROPIC_API_KEY (or LLM_PROVIDER=gemini and GEMINI_API_KEY) for real answers and real token costs.") : null))));
+  mountTokenLimits(page);
   const card = h("div", { class: "card" }, h("div", { class: "card-h" }, h("h2", {}, "Cost ladder from the last evaluation"),
     ev.available ? h("span", { class: "small muted" }, `LLM: ${ev.settings.llm} · embeddings: ${ev.settings.embedder}`) : null));
   if (!ev.available) card.append(h("div", { class: "empty" }, h("b", {}, "No evaluation results yet"), "Run python -m eval.run_eval on the server."));
@@ -1067,6 +1076,7 @@ const ACTIONS = {
   "auth.sso_failed": ["Company sign-in refused", "bad"], "auth.sso_no_account": ["Company sign-in: no account", "warn"],
   "user.scim_create": ["Employee added by directory", "info"], "user.scim_update": ["Employee updated by directory", ""],
   "review.resolve": ["Answer reviewed", "brand"], "budget.warning": ["AI budget at 80%", "warn"],
+  "tokens.company_limit": ["Daily token limit reached", "warn"],
   "budget.exhausted": ["AI budget used up", "bad"], "model.canary_stopped": ["New model trial stopped", "bad"],
   "auth.login": ["Signed in", "ok"], "auth.login_failed": ["Sign-in failed", "bad"], "auth.locked": ["Account locked", "bad"],
   "auth.password_changed": ["Password changed", ""], "auth.activated": ["Account activated", "ok"],
@@ -1090,13 +1100,25 @@ const ACTIONS = {
   "claim.approved": ["Claim approved", "ok"], "claim.rejected": ["Claim rejected", "bad"],
   "leave.request": ["Leave requested", "info"], "leave.approved": ["Leave approved", "ok"], "leave.rejected": ["Leave rejected", "bad"],
   "leave.cancelled": ["Leave request cancelled", ""],
+  "projects.created": ["Project created", "info"], "projects.changed": ["Project changed", ""], "projects.task_given": ["Task given", "info"],
+  "projects.task_started": ["Task started", ""], "projects.progress": ["Project progress updated", ""], "demo.filled": ["Sample data added", ""], "user.extra_admin": ["HR admin rights given", ""], "projects.task_done": ["Task marked done", ""], "projects.task_returned": ["Task sent back to finish", "warn"],
+  "projects.task_reviewed": ["Task reviewed", "ok"], "projects.task_cancelled": ["Task cancelled", ""],
+  "performance.viewed": ["Performance page opened by HR", ""], "performance.goal_added": ["Goal added", "info"],
+  "performance.goal_progress": ["Goal progress updated", ""], "performance.goal_sent": ["Goal sent to HR", "info"],
+  "performance.goal_agree": ["Goal agreed", "ok"], "performance.goal_decline": ["Goal declined", "bad"], "performance.goal_confirm": ["Goal confirmed", "ok"],
+  "performance.goal_return": ["Goal sent back", "warn"], "performance.goal_drop": ["Goal dropped", ""],
+  "performance.check_added": ["Checked work recorded", "info"], "performance.check_questioned": ["Checked work questioned", "warn"],
+  "performance.check_answered": ["Question about a check answered", "ok"], "performance.checkin": ["Work update written", ""],
+  "performance.thanks": ["Colleague thanked", ""], "performance.message": ["Performance message sent", ""],
+  "performance.promotion_asked": ["Promotion requested", "info"], "performance.promotion_approved": ["Promotion approved", "ok"],
+  "performance.promotion_rejected": ["Promotion not approved", "bad"], "performance.rules_changed": ["Performance rules changed", "brand"],
   "guard.blocked": ["Prompt injection blocked", "bad"], "guard.held": ["Policy text held back", "warn"],
   "guard.released": ["Held-back clause allowed by HR", "warn"],
 };
 const GROUPS = [["", "All activity"], ["auth.", "Sign-ins"], ["document.", "Documents"], ["clause.", "Clause edits"],
   ["kb.", "Publishing"], ["user.", "People"], ["access.", "Access requests"], ["parameters.", "Parameters"], ["settings.", "Settings"],
   ["announcement.", "Announcements"], ["channel.", "Community"], ["review.", "Answer reviews"],
-  ["claim.", "Claims"], ["leave.", "Leave"], ["guard.", "Prompt injection guard"]];
+  ["claim.", "Claims"], ["leave.", "Leave"], ["performance.", "Performance"], ["guard.", "Prompt injection guard"]];
 const actionLabel = (a) => ACTIONS[a] || [a.replace(/[._]/g, " ").replace(/^\w/, (m) => m.toUpperCase()), ""];
 function detailText(d) {
   return Object.entries(d || {}).map(([k, v]) => `${k.replace(/_/g, " ")}: ${Array.isArray(v) ? (v.length ? v.join(", ") : "none")
@@ -1121,7 +1143,19 @@ function story(r) {
   } else if (r.action === "claim.priority") lines.push(`Set to ${d.priority}.`);
   else if (r.action === "claim.allowance") lines.push(`${d.team}, ${d.month}: ${rupee(d.amount_inr)}${d.was_inr === null ? "" : `, was ${rupee(d.was_inr)}`}.`);
   else if (kind === "leave" && d.from) lines.push(`${d.employee ? `${d.employee}, ` : ""}${d.kind ? `${d.employee ? d.kind : fieldName(d.kind)} leave, ` : ""}${dayOf(d.from)}${d.to === d.from ? "" : ` to ${dayOf(d.to)}`}${d.days ? `, ${d.days} working day${d.days === 1 ? "" : "s"}` : ""}.`);
-  else if (d.was) {
+  else if (kind === "performance") {
+    if (who) lines.push(`${who}.`);
+    if (d.title) lines.push(`${d.title}: ${num(d.target)} ${d.unit}, due ${dayOf(d.due_on)}.`);
+    if (d.what) lines.push(`${d.what}: ${num(d.items)} checked, ${num(d.errors)} with an error.`);
+    if (r.action === "performance.goal_progress") lines.push(`Done so far: ${num(d.actual)}.`);
+    if (d.to) lines.push(`Grade ${d.from || "not set"} to ${d.to}.`);
+    if (d.answer) lines.push(`Answer: ${d.answer}${d.void ? " The check was taken out of the score." : ""}`);
+    if (d.note) lines.push(`Reason: ${d.note}`);
+    if (d.after) for (const [k, v] of Object.entries({ ...d.after, ...d.after.promotion })) {
+      const was = { ...d.before, ...d.before?.promotion }[k];
+      if (k !== "promotion" && was !== v) lines.push(`${fieldName(k)}: ${said(was)}, changed to ${said(v)}.`);
+    }
+  } else if (d.was) {
     if (who) lines.push(`${who}.`);
     for (const k of Object.keys(d.was)) if (said(d.was[k]) !== said(d[k])) lines.push(`${fieldName(k)}: ${said(d.was[k])}, changed to ${said(d[k])}.`);
   } else if (r.action === "kb.publish") {
@@ -1159,7 +1193,7 @@ async function audit(page) {
   function entry(r) {
     const [label] = actionLabel(r.action), d = r.detail || {};
     const facts = [["Record", r.target], ["Email", r.actor], ["IP address", r.ip], ["Action code", r.action], ["All details", detailText(d)]].filter(([, v]) => v);
-    const about = /^(claim|leave):/.test(r.target || "") ? r.target.replace("claim:", "Claim ").replace("leave:", "Leave request ") : "";
+    const about = /^(claim|leave|goal|check|promotion):/.test(r.target || "") ? r.target.replace("claim:", "Claim ").replace("leave:", "Leave request ").replace("goal:", "Goal ").replace("check:", "Check ").replace("promotion:", "Promotion ") : "";
     return h("li", {},
       h("div", { class: "audit-log-what" },
         h("div", { class: "audit-log-h" }, h("b", {}, label), about ? h("span", { class: "muted" }, about) : null),

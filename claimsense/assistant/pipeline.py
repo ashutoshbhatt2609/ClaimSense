@@ -13,13 +13,14 @@ import uuid
 from ..config import Levers, Settings
 from .. import guard
 from ..costs import Ledger, Meter
+from ..tokens import TokenLimits, reached
 from ..kb.annotate import scan_injection
 from ..kb.knowledge import KnowledgeBase
 from ..pii import strip_masks
-from ..rag.text import search_wording
+from ..rag.text import est_tokens, search_wording
 from . import grounding, prompts, rules, trip
 from .dialogue import clarify_text, is_followup, missing_details, standalone
-from .llm import CircuitBreaker, MockLLM
+from .llm import CircuitBreaker, MockLLM, paid_for
 from .router import route
 from .quota import QuotaExceeded
 from .state import Flights, SemanticCache, Sessions, clause_scope, fingerprint, for_everyone
@@ -58,6 +59,7 @@ class Assistant:
         self.extractive = MockLLM()          # zero-cost, grounded answers when the model is unavailable
         self.metrics = None                  # observability.Metrics, set by Services
         self.budget = None                   # budget.Budget: no model calls once the month's budget is used
+        self.tokens = TokenLimits(settings, ledger.db)      # no model calls once the day's tokens are used
         self.rollout = None                  # rollout.Rollout: a candidate model being tried on live traffic
 
     def chat(self, conv_id: str | None, message: str, profile: dict | None = None,
@@ -181,11 +183,15 @@ class Assistant:
         model, reason = route(focus, hits, self.s, levers)
         if self.s.gemini_saver:
             model, reason = self.s.model_lite, "Gemini saver: one Lite attempt"
-        system, user = prompts.build(full_q, hits, {**prof, "grade": grade, "city": city}, tier, state,
-                                     levers.trimming, params, everyone=everyone)
-        gen = dict(question=focus, hits=hits, grade=None if everyone else grade, tier=None if everyone else tier, params=params)
+        # The cap covers everything employees ask. Untrimmed evaluation and console runs stay whole: they show what the
+        # basic prompt costs.
+        cap = self.s.prompt_max_tokens if levers.trimming or run == "live" else 0
+        system, user, sent = prompts.fit(full_q, hits, {**prof, "grade": grade, "city": city}, tier, state,
+                                         levers.trimming, params, everyone=everyone, max_tokens=cap)
+        gen = dict(question=focus, hits=sent, grade=None if everyone else grade, tier=None if everyone else tier, params=params)
         if on_clause:
             on_clause(self._best_clause(gen, snap))
+        asker = ("prewarm" if prewarm else run, user_id)
         step("writing")
         trial = conv_id if run == "live" and not prewarm else None     # candidate models see live conversations only
         with self.flights.join(f"{shared}|{fingerprint(full_q)}" if levers.cache else None) as answered:
@@ -194,19 +200,19 @@ class Assistant:
                                     why="asked at the same moment")
                 if told:
                     return told
-            res, model, reason = self._generate(system, user, model, reason, gen, trial)
+            res, model, reason = self._generate(system, user, model, reason, gen, asker, trial)
             meter.calls += res.calls
             step("checking")
-            ok, why = grounding.check(res.answer, res.citations, hits, params)
+            ok, why = grounding.check(res.answer, res.citations, sent, params)
             if not ok and self.s.gemini_saver and model != "extractive":
                 res = self.extractive.generate(system, user, "extractive", **gen)
                 model, reason = "extractive", f"{reason}; grounding failed ({why}), quoted the clause"
-                ok, why = grounding.check(res.answer, res.citations, hits, params)
+                ok, why = grounding.check(res.answer, res.citations, sent, params)
             elif not ok and model not in (self.s.model_strong, "extractive"):
                 model, reason = self.s.model_strong, f"{reason}; escalated ({why})"
-                res, model, reason = self._generate(system, user, model, reason, gen, trial, switch=False)
+                res, model, reason = self._generate(system, user, model, reason, gen, asker, trial, switch=False)
                 meter.calls += res.calls
-                ok, why = grounding.check(res.answer, res.citations, hits, params)
+                ok, why = grounding.check(res.answer, res.citations, sent, params)
             if not ok:
                 return self._finish(ctx, full_q, "fallback", FALLBACK, [], model, f"{reason}; {why}", grounded=False,
                                     hits=hits)
@@ -256,21 +262,30 @@ class Assistant:
         except Exception as e:  # noqa: BLE001
             log.warning("Semantic cache unavailable (%s); answer not cached", type(e).__name__)
 
-    def _generate(self, system, user, model, reason, gen, trial=None, switch=True):
+    def _generate(self, system, user, model, reason, gen, asker, trial=None, switch=True):
         """Call the model. If it is unavailable (outage, quota, timeout, or the circuit breaker is open), answer
         straight from the best retrieved clause instead of failing: grounded, cited, and free."""
         spent: list = []                                 # a rejected candidate answer is still paid for
-        why = "model unavailable"
+        why, size = "model unavailable", est_tokens(system + user)
         if self.budget is not None and not self.budget.allows_model():
             why = "monthly AI budget used"
+        elif limit := self.tokens.take(*asker, size):    # from here on `size` is reserved, until settle()
+            why = limit
         elif trial and self.rollout is not None and self.rollout.picks("canary", trial):
-            res, usable = self.rollout.canary(system, user, model, gen)
+            res = None
+            try:
+                res, usable = self.rollout.canary(system, user, model, gen)
+            finally:
+                spent = res.calls if res else []
+                self.tokens.settle(*asker, size, spent)
             if usable:
                 return res, model, f"{reason}; canary model {res.model}"
-            spent = res.calls if res else []
-        if why == "model unavailable" and self.breaker.allow():
+            why = self.tokens.take(*asker, size) or why
+        if why == "model unavailable" and not self.breaker.allow():
+            self.tokens.settle(*asker, size, [])
+        elif why == "model unavailable":
             try:
-                res = self.llm.generate(system, user, model, **gen)
+                res = self._ask(asker, size, system, user, model, gen)
                 self.breaker.success()
                 res.calls = spent + res.calls
                 via = getattr(res, "provider", None)
@@ -281,18 +296,33 @@ class Assistant:
                 return res, model, reason
             except QuotaExceeded as e:                   # quotas are per model, so the other one may have room
                 log.warning("%s", e)
+                spent = spent + paid_for(e, model)
                 other = self.s.model_lite if model == self.s.model_strong else self.s.model_strong
                 if switch and other != model and not self.s.gemini_saver:
-                    res, used, reason = self._generate(system, user, other, f"{reason}; {model} over quota", gen, switch=False)
+                    res, used, reason = self._generate(system, user, other, f"{reason}; {model} over quota", gen, asker, switch=False)
                     res.calls = spent + res.calls
                     return res, used, reason
                 why = "model quota used up"
             except Exception as e:  # noqa: BLE001  (any other provider failure degrades the same way)
                 self.breaker.failure()
+                spent = spent + paid_for(e, model)
                 log.warning("LLM call failed (%s); answering from the clause directly", type(e).__name__)
         res = self.extractive.generate(system, user, "extractive", **gen)
-        res.calls = spent                                # no model was paid for this text
+        res.calls = spent                                # only failed calls were paid for: this text is free
         return res, "extractive", f"{reason}; {why}, quoted the clause"
+
+    def _ask(self, asker, size, system, user, model, gen):
+        """One model call, its tokens counted towards the day's limits the moment it returns or fails."""
+        calls: list = []
+        try:
+            res = self.llm.generate(system, user, model, **gen)
+            calls = res.calls
+            return res
+        except Exception as e:
+            calls = paid_for(e, model)
+            raise
+        finally:
+            self.tokens.settle(*asker, size, calls)
 
     # ------------------------------------------------------------------
     def _finish(self, ctx, full_q, outcome, answer, citations, model, reason, cache_hit=False, grounded=True,
@@ -326,6 +356,7 @@ class Assistant:
             "model": model, "route_reason": reason, "cache_hit": cache_hit, "grounded": grounded,
             "tokens": {"prompt": pt, "output": ot, "calls": len(meter.calls)},
             "cost_inr": {**{k: round(v, 6) for k, v in cost.items()}, "total": round(sum(cost.values()), 6)},
+            "limit_reached": reached(reason),            # person | company | None: a day's token limit kept the model out
             "latency_ms": round(latency, 1), "standalone": full_q, "kb_version": snap.version,
             "profile": {**prof, "tier": snap.params.tier_label(tier) if tier else None},
             "retrieved": [{"id": h.clause.id, "score": round(h.score, 3), "superseded_by": h.superseded_by}

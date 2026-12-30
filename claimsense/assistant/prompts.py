@@ -1,8 +1,10 @@
 """Prompt assembly. The trimming lever swaps the verbose prompt for a compact one and sends only relevant sentences."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 from ..guard import fence
-from ..rag.text import sentences, tokens
+from ..rag.text import est_tokens, sentences, tokens
 
 VERBOSE_SYSTEM = """You are ClaimSense, the HR policy assistant for our company. Your job is to help employees
 understand the company's reimbursement, travel, expense, leave and benefits policies. You must be accurate,
@@ -66,3 +68,42 @@ def build(question: str, hits, profile: dict, tier, state: dict, trimming: bool,
     clauses = "<clauses>\n" + "\n\n".join(blocks) + "\n</clauses>"
     user = "\n\n".join(x for x in [who, history, clauses, f"Question: {fence(question)}"] if x)
     return system, user
+
+
+def fit(question: str, hits, profile: dict, tier, state: dict, trimming: bool, params, everyone: bool = False,
+        max_tokens: int = 0) -> tuple[str, str, list]:
+    """`build`, kept within `max_tokens` (an estimate; 0 = no cap). Also returns the hits that were really sent, best
+    first. The earlier conversation goes first, then the lowest-ranked clauses, then the least relevant sentences of the
+    best clause. The question and the best clause are always sent."""
+    def assemble(chosen, memory):
+        system, user = build(question, chosen, profile, tier, memory, trimming, params, everyone)
+        return system, user, est_tokens(system + user) - max_tokens
+
+    sent = list(hits)
+    system, user, over = assemble(sent, state)
+    if max_tokens <= 0 or over <= 0:
+        return system, user, sent
+    system, user, over = assemble(sent, {})
+    while over > 0 and len(sent) > 1:
+        sent.pop()
+        system, user, over = assemble(sent, {})
+    if over <= 0:
+        return system, user, sent
+
+    best = sent[0]
+
+    def shortened(body: str):
+        return assemble([replace(best, clause=replace(best.clause, body=body))], {})
+
+    grade = profile.get("grade")
+    body = best.clause.body
+    for keep in range(len(sentences(body)) - 1, 0, -1):
+        body = _relevant_sentences(question, best.clause.body, grade, tier, params, keep)
+        system, user, over = shortened(body)
+        if over <= 0:
+            return system, user, sent
+    # One very long sentence (a table without full stops): cut between words, so no figure is split.
+    room = max(80, len(body) - (over + 1) * 4)
+    if room < len(body):
+        system, user, _ = shortened(body[:room].rsplit(" ", 1)[0] + " …")
+    return system, user, sent

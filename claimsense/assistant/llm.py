@@ -289,11 +289,23 @@ class Reply:
     calls: list[dict]                    # {"model", "in", "out", "price"?}, as in LLMResult.calls
 
 
+def paid_for(e: Exception, model: str) -> list[dict]:
+    """The calls a failed request was billed for anyway: a refused, empty or cut-off reply still costs its tokens."""
+    calls, used = getattr(e, "calls", None), getattr(e, "tokens", None)
+    if calls is not None:
+        return list(calls)
+    return [{"model": model, "in": used[0], "out": used[1]}] if used and any(used) else []
+
+
 def ask(llm, method: str, provider: str, system: str, user: str, model: str, *args, **kw) -> Reply:
     """Call `complete`, `read_file` or `read_policy` on a single client or on the gateway (then with failover)."""
     if hasattr(llm, "ask"):
         return llm.ask(method, system, user, model, *args, **kw)
-    text, tokens_in, tokens_out, *cached = getattr(llm, method)(system, user, model, *args, **kw)
+    try:
+        text, tokens_in, tokens_out, *cached = getattr(llm, method)(system, user, model, *args, **kw)
+    except Exception as e:
+        e.calls = paid_for(e, model)
+        raise
     return Reply(text, model, provider, [{"model": model, "in": tokens_in, "out": tokens_out, **(cached[0] if cached else {})}])
 
 

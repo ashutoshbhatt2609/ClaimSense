@@ -176,3 +176,20 @@ select.input, select.input:focus { -webkit-appearance: none; appearance: none; p
   .table.docs :is(th, td):first-child { padding-left: 18px; overflow-wrap: anywhere; }
   .table.docs td.r:last-child { box-shadow: none; padding-right: 14px; }
 }
+
+/* ---------- No lime inside the app. What was lime is now ink or plain grey, in day and night.
+   The sign-in pages do not load this file and keep their look. ---------- */
+.dropzone .ico, html[data-theme="night"] .dropzone .ico { background: var(--surface-3); color: var(--ink); }
+.dropzone.drag { border-color: var(--ink); background: var(--surface-2); }
+.pubbar { background: var(--surface); color: var(--ink); }
+.nl-day.now, .nl-month .today { background: var(--surface-3); color: var(--ink); }
+.nl-next .date, .nl-next .day { color: inherit; }
+.fb button.on, html[data-theme="night"] .fb button.on { background: var(--ink); color: var(--surface); }
+.cite svg { background: var(--surface-3); color: var(--ink); }
+.kpi.hl .v { color: inherit; }
+.toast.ok::before { color: inherit; }
+.logo .mark { color: var(--surface); }
+.btn.accent { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.switch input:checked + .track::after { background: var(--surface); }
+html[data-theme="night"] .switch input:checked + .track { background: var(--ink); }
+html[data-theme="night"] .switch input:checked + .track::after { background: var(--surface); }

@@ -3,9 +3,11 @@ import { api, ava, boot, changePassword, clear, dateTime, diffText, h, limitText
 import { askHr, countPill, mountAnnouncements, mountCommunity, watchSummary } from "./community.js";
 import { mountLeave } from "./leave.js";
 import { mountNewsletter } from "./newsletter.js";
+import { mountPerformance } from "./performance.js";
+import { mountTasks } from "./projects.js";
 
 const state = { user: null, conv: null, home: null, busy: false, view: null, community: null, summary: null };
-const VIEWS = [["assistant", "Assistant", "bot"], ["claims", "Claims", "doc"], ["leave", "Leave", "calendar"], ["news", "Announcements", "megaphone"], ["community", "Community", "hash"], ["newsletter", "Newsletter", "newspaper"]];
+const VIEWS = [["assistant", "Assistant", "bot"], ["claims", "Claims", "doc"], ["leave", "Leave", "calendar"], ["tasks", "Tasks", "check"], ["news", "Announcements", "megaphone"], ["community", "Community", "hash"], ["newsletter", "Newsletter", "newspaper"]];
 const log = $("#log"), input = $("#q");
 
 const closePanels = () => document.querySelectorAll(".shell, .workspace").forEach((w) => w.classList.remove("show-convs", "show-panel"));
@@ -182,7 +184,9 @@ function addBot(r, { typeOut = false } = {}) {
   }
   if (r.message_id && (r.policy_excerpt || r.feedback === -1 || r.type === "refuse" || r.type === "fallback")) meta.append(askHrButton(r));
   const bubble = h("div", { class: "bubble" }, typeOut ? "" : r.answer);
-  log.append(h("div", { class: `msg bot ${r.type || "answer"}` }, bubble, meta));
+  const limit = r.limit_reached && r.policy_excerpt ? h("p", { class: "small muted" },
+    `${r.limit_reached === "company" ? "Your company has" : "You have"} used today's AI limit, so this is the policy text itself. The limit starts again at midnight.`) : null;
+  log.append(h("div", { class: `msg bot ${r.type || "answer"}` }, bubble, meta, limit));
   log.scrollTop = log.scrollHeight;
   if (typeOut) typeInto(bubble, r.answer, meta);
 }
@@ -358,7 +362,7 @@ function renderLimits(results, ent, preview) {
 }
 
 // ---------------------------------------------------------------- sections: assistant, announcements, community
-const viewFromHash = () => ({ "#claims": "claims", "#leave": "leave", "#news": "news", "#community": "community", "#newsletter": "newsletter" })[location.hash] || "assistant";
+const viewFromHash = () => ({ "#claims": "claims", "#leave": "leave", "#tasks": "tasks", "#performance": "tasks", "#news": "news", "#community": "community", "#newsletter": "newsletter" })[location.hash] || "assistant";
 
 function go(id) {
   if (id === "assistant") {
@@ -378,6 +382,8 @@ async function showView(id, force = false) {
   $("#workspace").classList.toggle("hidden", id !== "assistant");
   $("#view-claims").classList.toggle("hidden", id !== "claims");
   $("#view-leave").classList.toggle("hidden", id !== "leave");
+  $("#view-tasks").classList.toggle("hidden", id !== "tasks");
+  $("#view-performance").classList.toggle("hidden", id !== "performance");
   $("#view-news").classList.toggle("hidden", id !== "news");
   $("#view-community").classList.toggle("hidden", id !== "community");
   $("#view-newsletter").classList.toggle("hidden", id !== "newsletter");
@@ -393,6 +399,14 @@ async function showView(id, force = false) {
   } else if (id === "leave") {
     const box = $("#view-leave");
     try { await mountLeave(box); }
+    catch (e) { clear(box).append(h("div", { class: "alert bad", role: "alert" }, e.message)); }
+  } else if (id === "tasks") {
+    const box = $("#view-tasks");
+    try { await mountTasks(box); }
+    catch (e) { clear(box).append(h("div", { class: "alert bad", role: "alert" }, e.message)); }
+  } else if (id === "performance") {
+    const box = $("#view-performance");
+    try { await mountPerformance(box); }
     catch (e) { clear(box).append(h("div", { class: "alert bad", role: "alert" }, e.message)); }
   } else if (id === "news") {
     const box = clear($("#view-news"));

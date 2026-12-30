@@ -1,0 +1,117 @@
+/* Performance: the employee's section and HR's page. It builds on leave.css (.lv cards, forms and actions).
+   No colours of its own: everything comes from the page's variables, so day and night both work.
+   The parts fold by the width of the page itself, because the chats or the side menu take a share of the window. */
+.pf-page { container: pf / inline-size; }
+.pf-page :is(p, li, dd) { overflow-wrap: anywhere; line-height: 1.5; }
+.pf-page b { font-weight: 550; }
+.pf-page :is(h1, h2):focus { outline: none; }               /* focus lands here after a change; it is not a control */
+.pf-page h2 { scroll-margin-top: 20px; }
+.pf-page [hidden] { display: none; }
+.pf-page .btn svg { width: 16px; height: 16px; }
+
+.pf-stack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.pf-plain { margin: 0; padding: 0 0 0 18px; }
+.pf-plain li + li { margin-top: 4px; }
+.pf-rows { list-style: none; margin: 0; padding: 0; }
+.pf-rows > li { display: flex; flex-direction: column; gap: 6px; padding: 14px 0; }
+.pf-rows > li + li { border-top: 1px solid var(--line-2); }
+.pf-rows > li:first-child { padding-top: 0; }
+.pf-rows > li:last-child { padding-bottom: 0; }
+.pf-line-h, .pf-rows > li.pf-line-h { display: flex; flex-flow: row wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; }
+.pf-line-h > * { min-width: 0; overflow-wrap: anywhere; }
+.pf-state { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 13px; }
+.pf-said { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 12px; background: var(--surface-2); }
+.pf-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.pf-fields.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pf-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.pf-more > summary { width: fit-content; padding: 6px 0; color: var(--ink-2); cursor: pointer; }
+.pf-more > .pf-rows { padding-top: 10px; }
+
+/* Score */
+.pf-score { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 380px); gap: 20px 40px; align-items: start; }
+.pf-num { display: flex; align-items: baseline; gap: 10px; margin: 0 0 4px; color: var(--ink-2); }
+.pf-num b { font-size: 72px; line-height: 1; font-weight: 600; letter-spacing: -3px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.pf-trend { margin: 0; }
+.pf-trend figcaption { margin-bottom: 6px; color: var(--ink-2); font-size: 13px; }
+.pf-line { display: block; width: 100%; max-width: 380px; height: auto; }
+.pf-line text { fill: var(--muted); font-size: 12px; text-anchor: middle; }
+.pf-line .val { fill: var(--ink); font-weight: 550; }
+.pf-line rect { fill: var(--surface-3); }
+.pf-line rect.now { fill: var(--ink); }
+
+/* Goals */
+.pf-progress { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 14px; font-size: 13px; }
+.pf-track { height: 8px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
+.pf-track > div { height: 100%; border-radius: 99px; background: var(--ink); }
+
+/* Promotion */
+.pf-grades { display: flex; flex-wrap: wrap; gap: 8px 40px; margin: 0; }
+.pf-grades dt { color: var(--muted); font-size: 13px; }
+.pf-grades dd { margin: 0; font-size: 18px; font-weight: 550; letter-spacing: -.2px; }
+.pf-rules > li { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr) 64px; gap: 2px 16px; padding: 10px 0; }
+.pf-history > li { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 2px 16px; }
+
+/* Chat */
+.pf-chat { display: flex; flex-direction: column; gap: 12px; max-height: 360px; margin: 0; padding: 2px; overflow-y: auto; list-style: none; }
+.pf-chat li { align-self: flex-start; max-width: min(100%, 620px); }
+.pf-chat li > p:last-child { margin-top: 3px; padding: 9px 14px; border-radius: 12px; background: var(--surface-2); white-space: pre-wrap; }
+.pf-chat li.mine { align-self: flex-end; }
+.pf-chat li.mine > p:last-child { background: var(--surface-3); }
+
+/* HR's tables */
+.pf-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px; }
+.pf-filters .field { width: 220px; }
+.pf-filters .switch { min-height: 42px; }
+.table.pf-table :is(th, td) { padding-left: 0; padding-right: 16px; white-space: normal; vertical-align: top; }
+.table.pf-table :is(th, td):last-child { padding-right: 0; }
+.pf-table td > div { min-width: 0; overflow-wrap: break-word; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.pf-table .pf-plain { padding-left: 16px; }
+.table.pf-table tr.click:hover td { background: none; }
+.pf-table tr.click:hover .pf-name { text-decoration: underline; }
+.pf-name { padding: 0; border: 0; background: none; font-weight: 550; text-align: left; text-underline-offset: 3px; cursor: pointer; }
+
+@container pf (max-width: 940px) {
+  /* Each row becomes a small list: the column's name on the left, what it says on the right. */
+  .pf-table, .pf-table :is(tbody, tr) { display: block; }
+  .pf-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .pf-table tr { padding: 14px 0; }
+  .pf-table tbody tr:first-child { padding-top: 0; }
+  .pf-table tr + tr { border-top: 1px solid var(--line-2); }
+  .table.pf-table td, .table.pf-table td:last-child { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 12px; padding: 4px 0; border: 0; }
+  .table.pf-table td::before { content: attr(data-label); color: var(--muted); font-size: 13px; line-height: 1.6; }
+  .table.pf-table td:first-child { grid-template-columns: minmax(0, 1fr); }
+  .table.pf-table td:first-child::before { content: none; }
+  .pf-name { min-height: 32px; font-size: 15px; }
+}
+@container pf (max-width: 760px) {
+  .pf-score, .pf-two { grid-template-columns: minmax(0, 1fr); }
+  .pf-fields, .pf-fields.three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container pf (max-width: 480px) {
+  .pf-fields, .pf-fields.three, .pf-progress, .pf-history > li { grid-template-columns: minmax(0, 1fr); }
+  .pf-rules > li { grid-template-columns: repeat(3, auto); justify-content: start; }
+  .pf-rules > li > b { grid-column: 1 / -1; }
+  .pf-filters .field { width: 100%; }
+  .table.pf-table td, .table.pf-table td:last-child { grid-template-columns: 108px minmax(0, 1fr); }
+}
+
+/* Seven sections share the top bar now: the small icons give way first, then the date, and on a phone the names take two rows. */
+@media (max-width: 1460px) {
+  .app .topbar .date { display: none; }
+  .topbar .date + .daynight { order: 1; margin-left: 0; }
+  .topbar .menu { order: 2; }
+}
+@media (min-width: 761px) and (max-width: 880px), (min-width: 1181px) and (max-width: 1300px), (min-width: 1461px) and (max-width: 1640px) {
+  .app .topbar .views button { padding: 0 11px; }
+  .app .topbar .views button > svg { display: none; }
+}
+@media (max-width: 560px) {
+  .app .topbar .views { flex-wrap: wrap; border-radius: 20px; }
+  .app .topbar .views button { padding: 0 10px; letter-spacing: 0; }
+  .app .topbar .views .lbl { font-size: 13px; }
+  .app .topbar .views .pill-count { top: -2px; }
+  .shell.show-convs > .convs, .app .workspace.show-panel .panel { top: 162px; }
+}
+
+/* One person's page fills HR's page like the list does. */
+.pf-page { max-width: none; }

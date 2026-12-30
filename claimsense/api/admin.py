@@ -386,7 +386,7 @@ def put_settings(body: SettingsIn, request: Request, admin: User = Depends(requi
 # ================================================================== employees
 def _user_out(u: User, params) -> dict:
     return {"id": u.id, "email": u.email, "name": u.name, "role": u.role, "grade": u.grade, "city": u.city,
-            "tier": params.tier_label(params.tier_of(u.city)) if u.city else None, "department": u.department,
+            "tier": params.tier_label(params.tier_of(u.city)) if u.city else None, "department": u.department, "shift": u.shift,
             "employee_code": u.employee_code, "status": u.status, "is_active": u.is_active, "google": bool(u.google_sub),
             "last_login_at": u.last_login_at.isoformat() + "Z" if u.last_login_at else None,
             "created_at": u.created_at.isoformat() + "Z",
@@ -427,7 +427,7 @@ def create_user(body: UserIn, request: Request, admin: User = Depends(require_ad
     except ValueError as e:
         raise HTTPException(400, str(e))
     u = User(email=body.email, name=body.name.strip(), role=body.role, grade=grade,
-             city=(body.city or "").strip().title() or None, department=body.department,
+             city=(body.city or "").strip().title() or None, department=body.department, shift=body.shift,
              employee_code=body.employee_code)
     s.add(u)
     s.flush()
@@ -452,6 +452,8 @@ def patch_user(user_id: int, body: UserPatch, request: Request, admin: User = De
             changes["grade"] = _normalise_grade(changes["grade"], params)
         except ValueError as e:
             raise HTTPException(400, str(e))
+        if u.id == admin.id and u.grade and changes["grade"] != u.grade:
+            raise HTTPException(409, "You cannot change your own grade. Ask another HR person.")
     if "city" in changes:
         changes["city"] = (changes["city"] or "").strip().title() or None
     was = {k: getattr(u, k) for k in changes}
@@ -550,6 +552,9 @@ async def import_users(request: Request, file: UploadFile = File(...), admin: Us
                   "employee_code": r.get("employee_code") or None}
         u = s.scalars(select(User).where(User.email == email)).first()
         if u:
+            if u.id == admin.id and u.grade and grade and grade != u.grade:
+                errors.append(f"Row {n} ({email}): you cannot change your own grade. Ask another HR person.")
+                continue
             for k, v in fields.items():
                 if v:
                     setattr(u, k, v)
@@ -585,6 +590,12 @@ def stats(request: Request, run: str = "live", days: int | None = None, s: Sessi
                      "provider": svc.settings.llm_provider}
     out["budget"] = svc.budget.to_dict()
     return out
+
+
+@router.get("/tokens")
+def token_limits(request: Request, s: Session = Depends(get_db)):
+    """Today's token limits and a month of tokens used and avoided. Totals only: never who used them."""
+    return services(request).tokens.report(s)
 
 
 @router.get("/eval")

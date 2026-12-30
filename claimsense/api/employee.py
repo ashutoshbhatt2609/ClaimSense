@@ -158,6 +158,7 @@ def _run_turn(svc, user: User, conversation_id: str | None, text: str, removed: 
     s.commit()
     return {"conversation_id": conv.id, "message_id": reply.id, "type": result["type"], "answer": result["answer"],
             "policy_excerpt": result["model"] == "extractive" and result["type"] == "answer",
+            "limit_reached": result["limit_reached"],
             "citations": result["citations"], "question": text, "redacted": removed, "profile": result["profile"]}
 
 

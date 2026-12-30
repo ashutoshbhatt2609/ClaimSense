@@ -74,6 +74,8 @@ def read_receipt(request: Request, receipt: Annotated[UploadFile, File()], user:
     data, mime = read_upload(receipt)
     if not svc.budget.allows_model():
         raise HTTPException(503, "This month's AI budget is used up. Please fill in the details yourself.")
+    if svc.tokens.company_used_up():
+        raise HTTPException(503, "Today's AI limit is used up. Please fill in the details yourself.")
     try:
         return receipts.read(svc, data, mime)
     except Exception as e:  # noqa: BLE001  (any provider failure: the employee can always type the details)

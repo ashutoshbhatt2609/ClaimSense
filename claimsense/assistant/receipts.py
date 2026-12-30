@@ -62,6 +62,7 @@ def record(svc, run: str, what: str, calls: list[dict]) -> None:
     """Counts towards the monthly AI budget. Nothing from the receipt, and not who sent it, is written to the cost log."""
     if not calls:
         return
+    svc.tokens.settle(run, None, 0, calls)
     svc.ledger.record(run, run, 1, {
         "question": what, "standalone": "", "outcome": "answer", "model": calls[-1]["model"], "route_reason": what.lower(),
         "cache_hit": False, "grounded": True, "prompt_tokens": sum(c["in"] for c in calls),

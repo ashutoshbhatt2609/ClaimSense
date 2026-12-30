@@ -37,7 +37,8 @@ SLUG = re.compile(r"^[a-z][a-z0-9]{1,29}$")
 HOST = re.compile(r"^[a-z0-9]([a-z0-9.\-]{0,251}[a-z0-9])?$")
 
 # What can be set per company, stored in the registry.
-SETTABLE = {"monthly_ai_budget_inr": float, "company_chat_per_minute": int, "chat_per_minute": int,
+SETTABLE = {"tokens_per_person_per_day": int, "tokens_per_company_per_day": int,
+            "monthly_ai_budget_inr": float, "company_chat_per_minute": int, "chat_per_minute": int,
             "chat_retention_days": int, "session_hours": float, "google_allowed_domains": str,
             "oidc_issuer": str, "oidc_client_id": str, "oidc_name": str}
 # Secrets (and the dedicated database), from TENANT_<SLUG>_<NAME>. Never inherited from the main company.

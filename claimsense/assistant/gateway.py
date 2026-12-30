@@ -195,7 +195,11 @@ class LLMGateway:
     # ------------------------------------------------------------------ interface used by the app
     def generate(self, system: str, user: str, model: str, **gen) -> LLMResult:
         tier, paid = self._tier(model), []
-        p, res = self._first_success(tier, lambda client, m: client.generate(system, user, m, **gen), "generate", paid)
+        try:
+            p, res = self._first_success(tier, lambda client, m: client.generate(system, user, m, **gen), "generate", paid)
+        except LLMUnavailable as e:
+            e.calls = paid
+            raise
         for c in res.calls:
             c["price"] = p.prices[tier]
             c["provider"] = p.name

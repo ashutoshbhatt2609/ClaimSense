@@ -20,6 +20,20 @@ The customer company decides why and how the data is used (Data Fiduciary). Whoe
 
 > ClaimSense answers questions about our expense and travel policies. It holds your name, work email, grade, city and department, and the questions you ask. Personal details such as names, phone numbers and IDs are removed from questions as far as possible before they are stored or sent to the AI service [provider, location]. HR can see an answer you mark as not helpful, with your grade and city but not your name. Chats are deleted after [N] days without activity. You can download or delete your chats at any time under Your data. Questions or complaints: [contact].
 
+## Performance and promotion
+
+| Question | Answer |
+|---|---|
+| What is measured | Goals agreed with HR, checked samples of finished work, and delivery dates. The rules and the arithmetic are shown on the page (`claimsense/performance.py`) |
+| What else is stored | Check-ins, thanks, messages with HR about work, promotion requests, and which HR person opened the page on which day |
+| What is never read | Screens, keystrokes, camera, location, hours online, private chats with the assistant. Approved leave moves due dates later and never lowers a score |
+| Who sees it | The employee and HR admins, the same page. Colleagues see nothing. Everyone signed in can see the names and teams of colleagues, to send thanks |
+| Who decides | A person in HR, never about themselves. No AI model is used. An employee can question a check, and it is not counted until HR answers |
+| How long it is kept | **There is no automatic deletion yet.** Scores are not stored. Goals, checks, notes and promotions stay until the company removes them, also after an account is deactivated. `CHAT_RETENTION_DAYS` and "delete all chats" do not cover them |
+| In the download | Everything above is in the employee's own export |
+
+**Still to do:** agree a retention period with HR and legal, add performance data to the draft employee notice above, and have a lawyer check how scores may be used in promotion decisions. A score is a help for a person who decides, not a decision.
+
 ## Who receives data (sub-processors)
 
 | Provider | What | Only if |

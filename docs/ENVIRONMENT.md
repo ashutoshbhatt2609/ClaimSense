@@ -58,6 +58,9 @@ Set both Google values or neither. Only people HR has added (invited or imported
 |---|---|---|
 | `SEED_SAMPLE_POLICIES` | `1` | Load the sample policies on first start. Set `0` to start empty |
 | `CHAT_PER_MINUTE` | `30` | Messages per employee per minute |
+| `TOKENS_PER_PERSON_PER_DAY` | `20000` | AI tokens (prompt plus reply) one employee's chats may use a day, counted from midnight in India. At the limit no model is called for them: they still get saved answers, the limits table or a quoted clause. Cache warming and the HR test console do not count towards a person. `0` = no limit. Per company: `tenant set acme tokens_per_person_per_day=10000` |
+| `TOKENS_PER_COMPANY_PER_DAY` | `0` (no limit) | The same for the whole company: chats, the test console, cache warming, receipts and claim checks. Reading policy documents and shadow model trials are not counted. The audit log notes once a day that it was reached. The total is re-read every 30 seconds, so several processes together can pass it slightly. Per company: `tenant set acme tokens_per_company_per_day=500000` |
+| `PROMPT_MAX_TOKENS` | `1500` | Longest prompt a chat question may send, estimated at four characters a token before the provider adds its own wrapping. A longer one loses the earlier conversation first, then the lowest-ranked clauses, then sentences of the best clause. `0` = no cap; otherwise at least `700` |
 | `SESSION_HOURS` | `12` | Sign-in lifetime |
 | `INVITE_HOURS` | `72` | Lifetime of an activation link |
 | `MAX_UPLOAD_MB` | `15` | Largest policy file HR can upload |

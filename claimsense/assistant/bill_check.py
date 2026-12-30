@@ -218,6 +218,8 @@ def _find_place(svc, business: str, place: str) -> dict:
         return known
     if not svc.budget.allows_model():
         return {"state": "failed", "why": "This month's AI budget is used up."}
+    if svc.tokens.company_used_up():
+        return {"state": "failed", "why": "Today's AI limit is used up."}
     user = json.dumps({"business": guard.fence(business), "place": guard.fence(place), "today": date.today().isoformat()},
                       ensure_ascii=False)
     try:
@@ -295,6 +297,8 @@ def run(svc, payload: dict) -> None:
         receipt, mime, grade = b.receipt, b.mime, owner.grade if owner else None
     if not svc.budget.allows_model():
         return save(svc, payload["bill_id"], {"state": "failed", "why": "This month's AI budget is used up."})
+    if svc.tokens.company_used_up():
+        return save(svc, payload["bill_id"], {"state": "failed", "why": "Today's AI limit is used up."})
     snap = svc.kb.current()
     city = payload.get("city") or None
     clauses = policy_for(snap, bill["category"], grade, snap.params.tier_of(city))

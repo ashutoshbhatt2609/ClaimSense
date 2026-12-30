@@ -1,0 +1,18 @@
+/* Projects and tasks. Reuses the Performance page's parts; only what is new is here. No accent colours. */
+.tk-task > p { margin: 0; }
+.tk-task .lv-actions { margin-top: 4px; }
+.tk-late { color: var(--bad, #b42318); font-weight: 550; }
+.tk-totals { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
+.tk-totals > div { display: flex; flex-direction: column; gap: 2px; padding: 14px 16px; border-radius: 14px; background: var(--surface-2); }
+.tk-totals b { font-size: 26px; font-weight: 600; letter-spacing: -.5px; font-variant-numeric: tabular-nums; }
+.tk-totals span { font-size: 13px; }
+.tk-pick { border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; max-height: 190px; overflow: auto; }
+.tk-pick legend { padding: 0 6px; font-size: 13px; color: var(--ink-2); }
+.tk-pick label { display: flex; align-items: center; gap: 8px; font-size: 14px; min-height: 28px; }
+.lv > .pf-line-h > h2 { margin: 0; }
+@media (max-width: 760px) {
+  .tk-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tk-pick { grid-template-columns: minmax(0, 1fr); }
+}
+.tk-target { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-radius: 14px; background: var(--surface-2); }
+.tk-target > p { margin: 0; font-size: 13px; }
