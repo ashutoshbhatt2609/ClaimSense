@@ -89,7 +89,7 @@ def test_test_sets_point_at_real_clauses():
     """Every clause a test expects must exist in the sample policies, and ids must be unique."""
     text = "\n".join(p.read_text(encoding="utf-8") for p in (ROOT / "policies").glob("*.md"))
     ids = []
-    for name in ("golden_extra", "golden_hard", "golden_heldout"):
+    for name in ("golden_extra", "golden_hard", "golden_heldout", "pitch_paraphrases"):
         for line in (DATA / f"{name}.jsonl").read_text(encoding="utf-8").splitlines():
             conv = json.loads(line)
             ids.append(conv["id"])

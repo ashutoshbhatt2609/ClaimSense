@@ -35,7 +35,8 @@ def sections(r: dict) -> list[tuple[str, list[str], list[list[str]], str]]:
         f = sets["core"]["rungs"][-1]
         rows.append(["Core (tuned)", str(f["conversations"] // max(f["passes"], 1)), str(f["turns"] // max(f["passes"], 1)),
                      _pct(f["accuracy_first_pass"]), f"{f['latency_p50_ms']:.0f} / {f['latency_p95_ms']:.0f}"])
-    for name, label in (("hard", "Hard cases"), ("heldout", "Held-out (never tuned on)")):
+    for name, label in (("hard", "Hard cases"), ("heldout", "Paraphrase regression set"),
+                        ("paraphrases", "Additional paraphrases and off-topic controls")):
         if name in sets:
             sc = sets[name]["score"]
             rows.append([label, str(sc["conversations"]), str(sc["turns"]), _pct(sc["accuracy"]),
@@ -128,7 +129,7 @@ def failures(r: dict) -> list[tuple[str, list[dict]]]:
     s = r["sets"]
     if "core" in s:
         out.append(("Core (tuned)", s["core"]["rungs"][-1]["failures"]))
-    for k in ("hard", "heldout"):
+    for k in ("hard", "heldout", "paraphrases"):
         if k in s:
             out.append((k.title(), s[k]["score"]["failures"]))
     if "public" in s:
@@ -180,7 +181,7 @@ def write(r: dict, folder: Path) -> list[Path]:
     s = r["sets"]
     if "core" in s:
         rows += s["core"]["rows"]
-    for k in ("hard", "heldout"):
+    for k in ("hard", "heldout", "paraphrases"):
         if k in s:
             rows += s[k]["rows"]
     if "public" in s:

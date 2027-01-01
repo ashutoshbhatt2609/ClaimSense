@@ -1,14 +1,25 @@
 # ClaimSense
 
-An HR policy assistant for reimbursement questions. HR uploads the company's own policy files; ClaimSense turns them into a searchable knowledge base, works out the grades, city tiers and money limits they contain, and answers employees over several turns with a citation for every answer. Every answer is costed in full (LLM, embeddings, vector search, reranking, plus a share of ingestion and infrastructure), and four cost levers cut that cost without losing accuracy.
+ClaimSense is an HR workspace for employees, project leaders and HR administrators. Employees can check the clause behind a policy answer, ask HR about an exception, apply for leave, submit a receipt and follow the decision. HR controls the published rules and reviews requests. The project began as the CodeRed’26 reimbursement policy assistant.
 
-Built for CodeRed'26, Startup Track (Galent), PS 01: Cost-Efficient AI-Powered HR Assistant.
+## What you can do
 
-- **HR admin portal** (`/admin`): upload policies, review and correct what was extracted, publish versions and roll back, manage policy parameters and employees, watch live cost and quality, try any grade and city in a test console.
-- **Employee portal** (`/app`): chat about reimbursements, see the cited clause, rate answers, and see your own entitlements for your grade and city.
-- **Announcements**: HR posts an update to every employee at once, or only to some grades, city tiers or departments, can ask people to acknowledge it, and sees who has read and acknowledged it. Publishing a new policy version can post one automatically.
-- **Community**: open channels (`#general`, `#travel-and-claims`, and any HR creates) for employees and HR to talk, plus a private **HR desk** thread per employee. When the assistant can't answer, the employee can send the question, with the assistant's reply attached, to HR in one click. Messages are PII-masked like chats; HR can archive channels, resolve threads and remove messages (audited).
-- **Sign-in**: password or **Sign in with Google**, for people HR has added.
+| Workspace | Main workflows |
+| --- | --- |
+| Employee | Ask follow-up policy questions with citations, check entitlements, submit leave and reimbursement requests, view decisions, and see assigned project tasks. |
+| HR operations | Manage employees and access requests, review leave against working days and team absences, prioritise claims by grade or age, inspect receipts and export monthly claim records. |
+| Policy administration | Upload documents, review extracted clauses and conflicts, link amendments, publish a version or roll back. Test answers against a grade and city before announcing a change. |
+| Internal communications | Target announcements by employee group, track acknowledgements, browse the newsletter and holiday calendar, or move an unresolved question to a private HR desk thread. |
+| Project leaders and HR | HR creates projects and appoints leaders. Leaders assign work and review completed tasks. HR can review goals, checked work and delivery dates in the performance view. |
+| Operations and audit | Trace administrative actions and decisions, inspect answer quality and estimated costs, and configure daily AI token limits per person and company. |
+
+## Try an employee-to-HR workflow
+
+1. Start the app using the quick start below. Open the HR portal at `/admin` to review a published sample policy and prepare an employee account.
+2. In a separate browser profile, sign in as the employee at `/app`. Ask about a hotel limit and open its cited clause. For leave, choose dates spanning a weekend and check which working days count.
+3. Submit the leave request, open it in the HR queue and record a decision. Return to the employee session to see the outcome and reviewer note.
+
+Use `DEMO_DATA=0` before starting a new database for a real organisation to disable the sample activity. Sample policy seeding is controlled separately by `SEED_SAMPLE_POLICIES`.
 
 **Read next:** [docs/PROJECT_GUIDE.md](docs/PROJECT_GUIDE.md) covers the full flow, architecture and which APIs are used versus built in. [docs/DEPLOY.md](docs/DEPLOY.md) covers hosting on Render with Postgres, plus Google sign-in setup. [docs/ENVIRONMENT.md](docs/ENVIRONMENT.md) lists every environment variable and where to get each value. [docs/CAPACITY.md](docs/CAPACITY.md) has the load-test results and how to scale. [docs/BRIEF_COVERAGE.md](docs/BRIEF_COVERAGE.md) maps every requirement of the brief to the code and a way to check it. [docs/DEMO.md](docs/DEMO.md) is a 5-minute demo script.
 
@@ -147,5 +158,5 @@ LOADTEST_PASSWORD=... python scripts/loadtest.py --email employee@corp.com --use
 - The Gemini, Qdrant, Redis, Postgres and sentence-transformers code paths, and the Docker image, have not been run in the development environment (no Docker or API key there). CI builds and smoke-tests the image; run the eval with Gemini before quoting accuracy or cost.
 - Google sign-in is covered by automated tests with Google's token endpoint stubbed out. Try it once against a real Google OAuth client before go-live.
 - Password reset is HR-driven (HR issues a new activation link); invitations are not emailed automatically.
-- The in-memory rate limiter is per worker; put a gateway limit in front for large deployments.
-- Community chat refreshes by polling (every 4 s in an open channel, unread badges every 20 s). That is fine for hundreds of people online at once; beyond that, move to server-sent events or WebSockets with Redis pub/sub. Announcements are not emailed or pushed yet.
+- For multiple workers or replicas, use the shared cache and rate-limit configuration described in [capacity planning](docs/CAPACITY.md).
+- Community chat refreshes by polling (every 4 s in an open channel, unread badges every 20 s). Measure polling traffic at the expected peak before increasing the number of active users. Announcements are not emailed or pushed yet.

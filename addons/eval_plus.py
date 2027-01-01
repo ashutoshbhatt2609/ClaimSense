@@ -317,7 +317,8 @@ def _run_in(a, wanted, assume, out, tmp: Path) -> None:
         out["sets"]["core"] = {"rungs": rungs, "rows": final_rows}
         out["cache_safety"] = cache_safety(svc, final_rows)
     for name, path in (("hard", HERE / "data" / "golden_hard.jsonl"),
-                       ("heldout", HERE / "data" / "golden_heldout.jsonl")):
+                       ("heldout", HERE / "data" / "golden_heldout.jsonl"),
+                       ("paraphrases", HERE / "data" / "pitch_paraphrases.jsonl")):
         if name in wanted:
             convs = load(path)
             res = run_set(svc, convs, name, Levers(), 1, safe_judge(core_judge), assume)
